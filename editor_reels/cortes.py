@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -131,25 +131,45 @@ def _pedacos_sem_silencio(
 ) -> list[tuple[float, float]]:
     """Junta as palavras em pedaços e corta as pausas longas entre eles.
 
-    A folga do fim nunca passa do fim do trecho nem do começo da próxima palavra
-    da transcrição, inclusive de um vício que foi tirado (o vício não volta pela folga).
+    As folgas nunca passam do trecho nem encostam em outra palavra da transcrição:
+    a do fim para no começo da próxima, a do início para no fim da anterior. Assim
+    um vício tirado não volta pela folga. Um vício tirado entre duas palavras
+    mantidas sempre gera corte, por menor que seja.
     """
-    inicios = sorted(x["i"] for x in todas)
+    ordenadas = sorted(todas, key=lambda x: x["i"])
+    inicios = [x["i"] for x in ordenadas]
+    fim_ate: list[float] = []  # maior fim entre as palavras até a posição k
+    for x in ordenadas:
+        fim_ate.append(max(x["f"], fim_ate[-1]) if fim_ate else x["f"])
+    mantidas = {id(x) for x in dentro}
+    removidas = sorted(x["i"] for x in todas
+                       if id(x) not in mantidas and x["f"] > tr.inicio and x["i"] < tr.fim)
 
     def fim_com_folga(w: dict) -> float:
         k = bisect_right(inicios, w["i"])
         proxima = inicios[k] if k < len(inicios) else float("inf")
         return min(tr.fim, w["f"] + opc.respiro_fim, max(w["f"], proxima))
 
+    def ini_com_folga(w: dict) -> float:
+        k = bisect_left(inicios, w["i"])
+        anterior = fim_ate[k - 1] if k > 0 else float("-inf")
+        return max(tr.inicio, w["i"] - opc.respiro_inicio, min(w["i"], anterior))
+
+    def removida_entre(a: dict, b: dict) -> bool:
+        k = bisect_right(removidas, a["i"])
+        return k < len(removidas) and removidas[k] < b["i"]
+
     pedacos = []
-    ini = max(tr.inicio, dentro[0]["i"] - opc.respiro_inicio)
+    ini = ini_com_folga(dentro[0])
     fim = fim_com_folga(dentro[0])
-    for w in dentro[1:]:
-        silencio = (w["i"] - opc.respiro_inicio) - fim  # o que sairia, já com as duas folgas
-        if silencio > 0 and silencio > opc.silencio_min - opc.respiro_inicio - opc.respiro_fim:
+    for anterior, w in zip(dentro, dentro[1:]):
+        ini_w = ini_com_folga(w)
+        silencio = ini_w - fim  # o que sairia, já com as duas folgas
+        longo = silencio > opc.silencio_min - opc.respiro_inicio - opc.respiro_fim
+        if silencio > 0 and (longo or removida_entre(anterior, w)):
             pedacos.append((ini, fim))
-            ini = max(tr.inicio, w["i"] - opc.respiro_inicio)
-        fim = fim_com_folga(w)
+            ini = ini_w
+        fim = max(fim, fim_com_folga(w))
     pedacos.append((ini, fim))
     return pedacos
 

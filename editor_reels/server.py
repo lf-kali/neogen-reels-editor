@@ -16,6 +16,7 @@ from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import Middleware
 from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -29,9 +30,12 @@ log = logging.getLogger("editor_reels")
 
 INSTRUCOES = """\
 Editor de Reels da NeoGen. Fluxo: transcrever -> (você escolhe os trechos lendo a
-transcrição) -> cortar -> o Kali aprova a prévia -> legendar -> o Kali aprova a
+transcrição) -> cortar -> o Kali aprova a prévia -> aplicar_cor -> o Kali aprova a
+prévia -> tratar_audio (sem prévia, segue direto) -> legendar -> o Kali aprova a
 prévia -> exportar (grava 01.mp4 na pasta do Reels). Sempre mostre o link da
-prévia e espere o ok antes de seguir. Se uma ferramenta devolver estado
+prévia e espere o ok antes de seguir. Cor e áudio são opcionais. Refazer uma
+etapa invalida as seguintes: se o resultado trouxer etapas_para_refazer, rode
+essas etapas de novo, na ordem. Se uma ferramenta devolver estado
 "rodando" ou "na_fila", chame status com o trabalho_id até ficar "concluido".
 pasta_id é o id (ou o link) da pasta do Reels em NeoGen Posts/1 - A revisar,
 que tem a subpasta bruto/ com os takes.
@@ -49,6 +53,15 @@ class CorrecaoIn(BaseModel):
     para: str = Field(description="Como deve aparecer na legenda (vazio apaga a palavra)")
 
 
+class RegistrarListaDeFerramentas(Middleware):
+    """Registra no log o que cada tools/list devolve, para conferir o que o conector recebe."""
+
+    async def on_list_tools(self, context, call_next):
+        ferramentas = await call_next(context)
+        log.info("tools/list: %d ferramentas (%s)", len(ferramentas), ", ".join(t.name for t in ferramentas))
+        return ferramentas
+
+
 def _id_da_pasta(valor: str) -> str:
     m = re.search(r"folders/([\w-]+)", valor or "")
     return m.group(1) if m else (valor or "").strip()
@@ -59,7 +72,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
     cfg = cfg or carregar()
     provedor, middlewares, caminho = auth.montar(cfg)
     mcp = FastMCP("NeoGen Editor de Reels", instructions=INSTRUCOES, version=__version__,
-                  auth=provedor, middleware=middlewares)
+                  auth=provedor, middleware=[*middlewares, RegistrarListaDeFerramentas()])
     transcritor = transcritor or Transcritor(cfg.whisper_modelo, cfg.whisper_pasta, cfg.whisper_threads)
     gerente = Gerente(cfg.pasta_trabalho / "trabalhos")
 
@@ -109,6 +122,43 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
             "cortar", pasta_id,
             lambda prog: pipeline.cortar(cfg, pasta, lista, opc, enquadramento, prog), esperar_segundos)
 
+    def abrir_trilhas() -> pastas.Pasta:
+        return pastas.abrir(cfg, _id_da_pasta(cfg.trilhas_pasta_id), servico_drive)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def aplicar_cor(
+        pasta_id: str,
+        intensidade_lut: Annotated[float, Field(ge=0, le=1.0)] = 1.0,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Iguala exposição e balanço de branco entre os takes do vídeo montado e aplica
+        um LUT neutro e discreto (cor fiel: a peça e o defeito aparecem como são).
+        intensidade_lut vai de 0 (sem LUT, só a correção) a 1. Grava previa-cor-vN.mp4."""
+        pasta = abrir(pasta_id)
+        return await iniciar_e_esperar(
+            "aplicar_cor", pasta_id,
+            lambda prog: pipeline.aplicar_cor(cfg, pasta, prog, intensidade_lut), esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def tratar_audio(
+        pasta_id: str,
+        clima: Literal["animada", "tranquila", "tensa"] | None = None,
+        musica: str | None = None,
+        volume_trilha_db: Annotated[float, Field(ge=-40, le=0)] = -18,
+        so_voz: bool = False,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Limpa o ruído da voz e nivela o volume para Reels (-14 LUFS). Com clima, põe uma
+        trilha da pasta Trilhas/<clima> do Drive (sorteada, ou a de nome musica), que abaixa
+        sozinha quando alguém fala. volume_trilha_db é o volume da trilha (padrão -18 dB).
+        so_voz=True faz o exportar gravar também 01-so-voz.mp4, sem trilha. Sem prévia."""
+        pasta = abrir(pasta_id)
+        trilhas = abrir_trilhas if cfg.trilhas_pasta_id else None
+        return await iniciar_e_esperar(
+            "tratar_audio", pasta_id,
+            lambda prog: pipeline.tratar_audio(cfg, pasta, prog, trilhas, clima, musica, volume_trilha_db, so_voz),
+            esperar_segundos)
+
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def legendar(
         pasta_id: str,
@@ -131,7 +181,9 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def exportar(pasta_id: str, limpar: bool = True, esperar_segundos: float = 50) -> dict:
         """Gera o 01.mp4 final (H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB) na pasta
-        do Reels. Com limpar=True, manda as prévias e os vídeos intermediários para a lixeira."""
+        do Reels, a partir da etapa mais recente (legenda, áudio, cor ou montagem). Se
+        tratar_audio rodou com so_voz, grava também 01-so-voz.mp4. Com limpar=True, manda
+        as prévias e os vídeos intermediários para a lixeira."""
         pasta = abrir(pasta_id)
         return await iniciar_e_esperar(
             "exportar", pasta_id,

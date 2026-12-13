@@ -1,3 +1,5 @@
-"""Editor de Reels da NeoGen: servidor MCP remoto de edição de vídeo (fase 1)."""
+"""Editor de Reels da NeoGen: servidor MCP remoto de edição de vídeo (fases 1 e 2)."""
 
-__version__ = "0.1.0"
+# Suba a versão quando mudar a lista de ferramentas: com o mesmo nome e a mesma versão
+# do servidor (serverInfo), o cliente pode continuar mostrando a lista antiga.
+__version__ = "0.2.0"

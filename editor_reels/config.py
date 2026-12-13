@@ -62,6 +62,8 @@ class Config:
     drive_refresh_token: str = ""
     conta_servico_json: str = ""
     pasta_local_raiz: Path = Path("./pastas-locais")
+    # Pasta "Trilhas" do Drive, com uma subpasta por clima (animada, tranquila, tensa).
+    trilhas_pasta_id: str = ""
 
     # Processamento
     pasta_trabalho: Path = Path("/tmp/editor-reels")
@@ -70,6 +72,8 @@ class Config:
     whisper_pasta: str = ""
     whisper_threads: int = 2
     limite_mb: float = 50.0
+    # LUT da etapa de cor. Para trocar, substitua o arquivo ou aponte COR_LUT para outro .cube.
+    cor_lut: Path = Path(__file__).resolve().parent / "luts" / "neutro-neogen.cube"
     legenda: Legenda = field(default_factory=Legenda)
 
     @property
@@ -99,11 +103,13 @@ def carregar() -> Config:
         drive_refresh_token=_env("DRIVE_REFRESH_TOKEN"),
         conta_servico_json=_env("CONTA_SERVICO_JSON"),
         pasta_local_raiz=Path(_env("PASTA_LOCAL_RAIZ", "./pastas-locais")),
+        trilhas_pasta_id=_env("TRILHAS_PASTA_ID"),
         pasta_trabalho=Path(_env("PASTA_TRABALHO", "/tmp/editor-reels")),
         pasta_fontes=Path(_env("PASTA_FONTES", str(Config.pasta_fontes))),
         whisper_modelo=_env("WHISPER_MODELO", "small"),
         whisper_pasta=_env("WHISPER_PASTA"),
         whisper_threads=_env_int("WHISPER_THREADS", 2),
         limite_mb=_env_float("LIMITE_MB", 50.0),
+        cor_lut=Path(_env("COR_LUT", str(Config.cor_lut))),
         legenda=leg,
     )

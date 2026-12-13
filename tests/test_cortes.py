@@ -118,3 +118,30 @@ def test_trecho_invertido_da_erro():
 
 def test_um_e_artigo_nao_vicio():
     assert not cortes.eh_vicio([w("um", 0, 0.2)], 0, Opcoes())
+
+
+def test_respiro_inicio_nao_traz_o_fim_do_vicio_colado():
+    # "ãh" removido colado em "tchau": a folga antes de "tchau" para no fim do vício.
+    palavras = {"a.mp4": [w("oi", 1.0, 1.3), w("ãh", 1.3, 1.5), w("tchau", 1.5, 1.8)]}
+    clipes, saida = cortes.planejar([Trecho("a.mp4", 0.0, 3.0)], palavras, Opcoes())
+    assert [(c.inicio, c.fim) for c in clipes] == [(0.92, 1.3), (1.5, 2.05)]
+    assert [p["p"] for p in saida] == ["oi", "tchau"]
+
+
+def test_vicio_no_comeco_nao_volta_pela_folga():
+    palavras = {"a.mp4": [w("ãh", 0.5, 0.8), w("oi", 0.8, 1.1)]}
+    clipes, _ = cortes.planejar([Trecho("a.mp4", 0.0, 2.0)], palavras, Opcoes())
+    assert clipes[0].inicio == 0.8
+
+
+def test_vicio_curtinho_colado_sai_do_audio():
+    palavras = {"a.mp4": [w("oi", 1.0, 1.3), w("ãh", 1.3, 1.35), w("tchau", 1.35, 1.8)]}
+    clipes, _ = cortes.planejar([Trecho("a.mp4", 0.0, 3.0)], palavras, Opcoes())
+    assert [(c.inicio, c.fim) for c in clipes] == [(0.92, 1.3), (1.35, 2.05)]
+
+
+def test_palavra_dentro_de_outra_nao_encurta_o_pedaco():
+    palavras = {"a.mp4": [w("longa", 1.0, 3.0), w("x", 1.5, 1.8)]}
+    clipes, saida = cortes.planejar([Trecho("a.mp4", 0.0, 4.0)], palavras, Opcoes(remover_vicios=False))
+    assert len(clipes) == 1 and clipes[0].fim >= 3.0
+    assert [p["p"] for p in saida] == ["longa", "x"]

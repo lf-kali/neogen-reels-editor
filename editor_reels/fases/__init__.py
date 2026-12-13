@@ -6,14 +6,14 @@ exportar pega a última de todas. Assim a fase 2 (cor, áudio) entra entre a
 montagem e a legenda sem mudar as ferramentas que já existem.
 
 Fase 1 (pronta): montagem, legenda.
-Fase 2 (planejada): cor, audio. Também a exportação só com a voz.
+Fase 2 (pronta): cor, audio. Também a exportação só com a voz.
 Fase 3 (planejada): enfase (zoom), sobreposicao (B-roll, logo, textos), capa.
 """
 
 from __future__ import annotations
 
 ORDEM = ["montagem", "cor", "audio", "enfase", "sobreposicao", "legenda"]
-IMPLEMENTADAS = {"montagem", "legenda"}
+IMPLEMENTADAS = {"montagem", "cor", "audio", "legenda"}
 
 
 def anteriores(etapa: str) -> list[str]:
@@ -28,6 +28,12 @@ def ultima(estado: dict, ate: str | None = None) -> str | None:
         if nome in feitas:
             return nome
     return None
+
+
+def invalidadas(estado: dict, etapa: str) -> list[str]:
+    """Etapas já feitas depois de `etapa`: deixam de valer quando ela roda de novo."""
+    feitas = estado.get("etapas", {})
+    return [nome for nome in ORDEM[ORDEM.index(etapa) + 1:] if nome in feitas]
 
 
 def registrar(estado: dict, etapa: str, dados: dict) -> dict:

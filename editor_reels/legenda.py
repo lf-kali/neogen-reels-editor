@@ -14,6 +14,13 @@ from .config import Legenda
 
 TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE = 250, 340, 60
 FOLGA = 40  # distância extra da área livre
+# Artigos, preposições, contrações e conjunções: a frase não termina nelas.
+PALAVRAS_LIGACAO = {
+    "a", "o", "as", "os", "um", "uma", "uns", "umas",
+    "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas", "num", "numa",
+    "ao", "à", "aos", "às", "pra", "pro", "pras", "pros", "para", "por", "pelo", "pela",
+    "com", "sem", "e", "ou", "mas", "que", "se",
+}
 
 
 def _ass_cor(hex_cor: str, alfa: int = 0) -> str:
@@ -41,26 +48,72 @@ def aplicar_correcoes(palavras: list[dict], correcoes: list[dict]) -> list[dict]
     return saida
 
 
-def frases(palavras: list[dict], est: Legenda) -> list[dict]:
-    """Agrupa palavras em frases curtas: quebra em pontuação, pausa ou tamanho."""
+def _ligacao(w: dict) -> bool:
+    """Palavra curta que pede a seguinte (artigo, preposição, conjunção), sem pontuação depois."""
+    if re.search(r"[.,!?…:;]$", w["p"]):
+        return False
+    return re.sub(r"[^\wà-ú]", "", w["p"].lower()) in PALAVRAS_LIGACAO
+
+
+def _fim_de_frase(w: dict) -> bool:
+    return bool(re.search(r"[.!?…]$", w["p"]))
+
+
+def _cabe(grupo: list[dict], est: Legenda) -> bool:
+    return (
+        len(" ".join(x["p"] for x in grupo)) <= est.max_caracteres
+        and len(grupo) <= est.max_palavras
+        and grupo[-1]["f"] - grupo[0]["i"] <= est.max_duracao
+    )
+
+
+def _agrupar(palavras: list[dict], est: Legenda) -> list[list[dict]]:
+    """Quebra em pontuação, pausa ou tamanho. Palavra de ligação no fim passa para a frase seguinte."""
     grupos: list[list[dict]] = []
     atual: list[dict] = []
     for w in palavras:
         if atual:
-            texto = " ".join(x["p"] for x in atual + [w])
             pausa = w["i"] - atual[-1]["f"]
-            if (
-                len(texto) > est.max_caracteres
-                or len(atual) >= est.max_palavras
-                or pausa > 0.45
-                or w["f"] - atual[0]["i"] > est.max_duracao
-                or re.search(r"[.!?…]$", atual[-1]["p"])
-            ):
+            if not _cabe(atual + [w], est) or pausa > 0.45 or _fim_de_frase(atual[-1]):
+                levar = []
+                while len(atual) > 1 and _ligacao(atual[-1]):
+                    levar.insert(0, atual.pop())
+                while levar and not _cabe(levar + [w], est):  # o que não cabe na frase nova fica
+                    atual.append(levar.pop(0))
                 grupos.append(atual)
-                atual = []
+                atual = levar
         atual.append(w)
     if atual:
         grupos.append(atual)
+    return grupos
+
+
+def _sem_palavra_sozinha(grupos: list[list[dict]], est: Legenda) -> list[list[dict]]:
+    """Junta a palavra sozinha à frase vizinha se couber; senão pega a última da frase anterior."""
+    grupos = [list(g) for g in grupos]
+    k = 0
+    while k < len(grupos):
+        g = grupos[k]
+        ant = grupos[k - 1] if k > 0 else None
+        prox = grupos[k + 1] if k + 1 < len(grupos) else None
+        if len(g) == 1:
+            if ant and not _fim_de_frase(ant[-1]) and _cabe(ant + g, est):
+                grupos[k - 1:k + 1] = [ant + g]
+                continue
+            if prox and not _fim_de_frase(g[0]) and _cabe(g + prox, est):
+                grupos[k:k + 2] = [g + prox]
+                continue
+            if (ant and len(ant) > 2 and not _fim_de_frase(ant[-1]) and not _ligacao(ant[-2])
+                    and _cabe([ant[-1]] + g, est)):
+                grupos[k - 1:k + 1] = [ant[:-1], [ant[-1]] + g]
+        k += 1
+    return grupos
+
+
+def frases(palavras: list[dict], est: Legenda) -> list[dict]:
+    """Agrupa palavras em frases curtas: quebra em pontuação, pausa ou tamanho,
+    sem terminar frase em palavra de ligação e sem deixar palavra sozinha."""
+    grupos = _sem_palavra_sozinha(_agrupar(palavras, est), est)
 
     saida = []
     for k, g in enumerate(grupos):

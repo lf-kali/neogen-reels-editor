@@ -1,10 +1,14 @@
-# Editor de Reels da NeoGen (fase 1)
+# Editor de Reels da NeoGen (fases 1 e 2)
 
 Servidor MCP remoto (Streamable HTTP) que edita os Reels da NeoGen a partir dos takes no Google Drive. Quem decide o que cortar é o Claude no app, lendo a transcrição. O servidor só executa.
 
 ```
-bruto/ (takes) ─► transcrever ─► Claude escolhe os trechos ─► cortar ─► prévia ─► legendar ─► prévia ─► exportar ─► 01.mp4
+bruto/ (takes) ─► transcrever ─► Claude escolhe os trechos ─► cortar ─► prévia (ok do Kali)
+   ─► aplicar_cor ─► prévia (ok do Kali) ─► tratar_audio (segue direto) ─► legendar ─► prévia (ok do Kali)
+   ─► exportar ─► 01.mp4 (+ 01-so-voz.mp4)
 ```
+
+Cor e áudio são opcionais: sem eles o fluxo é o da fase 1 (cortar → legendar → exportar). Cada etapa trabalha em cima da última anterior que já rodou. Refazer uma etapa invalida as seguintes: o resultado traz `etapas_para_refazer` e um aviso, e as prévias dessas etapas vão para a lixeira.
 
 ## Ferramentas
 
@@ -12,8 +16,10 @@ bruto/ (takes) ─► transcrever ─► Claude escolhe os trechos ─► cortar
 |---|---|
 | `transcrever(pasta_id)` | Transcreve os takes de `bruto/` com faster-whisper (pt-BR, tempo de cada palavra). Guarda em `_editor/transcricao.json` e não refaz take que não mudou. |
 | `cortar(pasta_id, trechos)` | Monta os trechos (arquivo, início, fim) na ordem, em 9:16 1080x1920. Tira pausas e vícios de fala ("é", "tipo", "né", "ãh") dentro dos trechos. Grava `previa-cortes-vN.mp4` (N sobe a cada corte; a anterior vai para a lixeira). `respiro_fim` (padrão 0.25 s) é a folga depois da última palavra de cada pedaço. |
-| `legendar(pasta_id)` | Legenda em frases curtas sincronizadas, queimada no vídeo dentro das áreas livres (250 px topo, 340 px base, 60 px lados). `correcoes` troca palavra mal transcrita sem recortar. Grava `previa-legenda-vN.mp4`. |
-| `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels e manda prévias e intermediários para a lixeira. |
+| `aplicar_cor(pasta_id)` | Iguala os takes (exposição puxada para a mediana dos takes, no máximo ±20%; balanço de branco gray-world pela metade, no máximo ±8% por canal) e aplica o LUT neutro. `intensidade_lut` vai de 0 (só a correção) a 1. Grava `_editor/cor.mp4` e `previa-cor-vN.mp4` (720x1280). |
+| `tratar_audio(pasta_id)` | Corta grave abaixo de 80 Hz, reduz ruído leve (`afftdn`) e nivela a voz em -14 LUFS e pico de -1.5 dBTP (`loudnorm` em duas passadas). Com `clima` (animada, tranquila, tensa), põe uma trilha de `Trilhas/<clima>`: sorteada, ou a de nome `musica`. A trilha abaixa sozinha quando alguém fala (`sidechaincompress`) e volta entre as falas; `volume_trilha_db` (padrão -18) é o volume dela. Sem a pasta ou sem música, segue só com a voz e avisa. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. |
+| `legendar(pasta_id)` | Legenda em frases curtas sincronizadas (sem terminar frase em artigo ou preposição e sem palavra sozinha), queimada no vídeo dentro das áreas livres (250 px topo, 340 px base, 60 px lados). `correcoes` troca palavra mal transcrita sem recortar. Grava `previa-legenda-vN.mp4`. |
+| `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels a partir da etapa mais recente (legenda, áudio, cor ou montagem) e manda prévias e intermediários para a lixeira. Se `tratar_audio` rodou com `so_voz`, grava também `01-so-voz.mp4`: o mesmo vídeo, legenda incluída, só com a voz, para postar com um áudio em alta do app. |
 | `status(trabalho_id)` | Acompanha um trabalho. Toda ferramenta pesada espera até `esperar_segundos` e, se não terminar, devolve o id. |
 
 `pasta_id` aceita o id ou o link da pasta `NeoGen Posts/1 - A revisar/AAAA-MM-DD-reels-<slug>/`.
@@ -26,15 +32,28 @@ _editor/montagem.json      cortes e palavras no tempo do vídeo montado (fica)
 _editor/estado.json        etapas já feitas (fica)
 _editor/legenda.ass, .srt  legenda (fica)
 _editor/montado.mp4        intermediário (sai no exportar)
+_editor/cor.mp4            intermediário (sai no exportar)
+_editor/audio.mp4          intermediário (sai no exportar)
+_editor/voz.m4a            voz tratada, só com so_voz (sai no exportar)
 _editor/legendado.mp4      intermediário (sai no exportar)
 previa-cortes-vN.mp4       revisão (sai no exportar)
+previa-cor-vN.mp4          revisão (sai no exportar)
 previa-legenda-vN.mp4      revisão (sai no exportar)
 01.mp4                     final, que o aprovar-neogen e o publicador usam
+01-so-voz.mp4              mesmo vídeo só com a voz (só com so_voz)
 ```
 
 ## Proteção
 
 Login com a conta Google (`AUTH_MODO=google`, o padrão). O conector do Claude faz o login na primeira conexão, e só os e-mails de `EMAILS_PERMITIDOS` usam as ferramentas. `AUTH_MODO=nenhuma` serve só para testar no computador; o servidor se recusa a subir assim no Cloud Run.
+
+## LUT da etapa de cor
+
+O LUT padrão é `editor_reels/luts/neutro-neogen.cube` (33³): só uma curva S leve, igual em R, G e B, com 15% mais contraste nos tons médios. Cinza continua cinza e nenhum matiz é puxado; a saturação sobe um pouco, junto com o contraste. A correção dos takes vem antes e é limitada (±20% de exposição, ±8% por canal), mas um take dominado por uma peça de uma cor só pode perder um pouco dessa cor. Ele é gerado por `python scripts/gerar_lut_neutro.py [destino] [forca]`. Para trocar, substitua o arquivo (entra na imagem no próximo deploy) ou aponte `COR_LUT` para outro `.cube` dentro da imagem.
+
+## Pasta Trilhas
+
+`TRILHAS_PASTA_ID` é o id da pasta "Trilhas" no Drive, com uma subpasta por clima: `animada`, `tranquila`, `tensa` (maiúscula na primeira letra também vale). Formatos aceitos: mp3, m4a, aac, wav, ogg, flac, opus. Música mais curta que o vídeo repete; no fim, fade de 1.5 s. O `scripts/deploy.sh` já põe o id da pasta da NeoGen.
 
 ## Cores da legenda
 
@@ -122,13 +141,13 @@ Por que esses números:
 
 Configurações > Conectores > Adicionar conector personalizado. URL: `https://<URL>/mcp`. Na primeira conexão abre o login do Google; entre com o e-mail de `EMAILS_PERMITIDOS`.
 
-Se o serviço reiniciar, o cadastro do conector feito no login pode se perder; nesse caso, desconecte e conecte de novo no app.
+O login do conector sobrevive a deploys e a instâncias desligadas: o estado do login (criptografado com `JWT_CHAVE`) fica no bucket `<PROJETO>-auth`, montado em `/dados-auth` (`FASTMCP_HOME`). O `scripts/deploy.sh` cria o bucket e dá acesso à conta de serviço. Causa e detalhes em `docs/plano-login-persistente.md`. Se trocar a `JWT_CHAVE`, conecte de novo no app. Na primeira execução, a permissão do bucket recém-criado pode demorar a valer e o deploy pode falhar ao montar o volume; rode o script de novo (ele pode ser repetido sem problema).
 
 ## Fases seguintes
 
 O código já tem o lugar delas (`editor_reels/fases/`). Cada etapa grava um MP4 em `_editor/` e se registra em `estado.json`; a legenda lê a última etapa anterior a ela, e o exportar pega a última de todas.
 
-- Fase 2: `fases/cor.py` (exposição, balanço de branco, LUT neutro) e `fases/audio.py` (ruído, volume, trilha da pasta Trilhas com ducking, exportação só com a voz). Entram entre montagem e legenda.
+- Fase 2 (pronta): `fases/cor.py` e `fases/audio.py`, entre montagem e legenda.
 - Fase 3: ênfase (zoom), sobreposição (B-roll, logo, textos animados) e capa a partir do melhor frame.
 
 ## Licenças

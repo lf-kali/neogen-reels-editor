@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 from fastmcp import Client
 
-from editor_reels import auth, server
+from editor_reels import __version__, auth, server
 from tests.conftest import TranscritorFalso
 
 
@@ -21,8 +21,10 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
+            assert c.server_info.version == __version__ != "0.1.0"  # a fase 2 mudou a lista
             nomes = sorted(t.name for t in await c.list_tools())
-            assert nomes == ["cortar", "exportar", "legendar", "status", "transcrever"]
+            assert nomes == ["aplicar_cor", "cortar", "exportar", "legendar", "status", "transcrever",
+                             "tratar_audio"]
             r = _dados(await c.call_tool("transcrever", {"pasta_id": dir_pasta.name, "esperar_segundos": 0}))
             tid = r["trabalho_id"]
             for _ in range(60):
@@ -43,6 +45,17 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             assert r["resultado"]["previa"].endswith("previa-cortes-v2.mp4")
             montagem = json.loads((dir_pasta / "_editor" / "montagem.json").read_text("utf-8"))
             assert montagem["opcoes"]["respiro_fim"] == 0.4
+            r = _dados(await c.call_tool("aplicar_cor", {"pasta_id": dir_pasta.name, "esperar_segundos": 120,
+                                                         "intensidade_lut": 0.5}))
+            assert r["estado"] == "concluido", r
+            assert r["resultado"]["previa"].endswith("previa-cor-v1.mp4")
+            res = await c.call_tool("aplicar_cor", {"pasta_id": dir_pasta.name, "intensidade_lut": 2},
+                                    raise_on_error=False)
+            assert res.is_error  # fora de 0 a 1
+            r = _dados(await c.call_tool("tratar_audio", {"pasta_id": dir_pasta.name, "esperar_segundos": 120,
+                                                          "clima": "animada", "so_voz": True}))
+            assert r["estado"] == "concluido", r
+            assert r["resultado"]["trilha"] is None and "TRILHAS_PASTA_ID" in r["resultado"]["avisos"][0]
             r = _dados(await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "esperar_segundos": 120}))
             assert r["estado"] == "concluido", r
             r = _dados(await c.call_tool("exportar", {"pasta_id": dir_pasta.name, "esperar_segundos": 120}))
@@ -121,3 +134,18 @@ def test_middleware_so_emails_permitidos(monkeypatch, token, passa):
     else:
         with pytest.raises(ToolError):
             asyncio.run(mw.on_call_tool(None, seguir))
+
+
+def test_tools_list_vai_para_o_log(ambiente, caplog):
+    import logging
+    cfg, _ = ambiente
+    mcp = server.criar_app(cfg, transcritor=TranscritorFalso())
+
+    async def listar():
+        async with Client(mcp) as c:
+            return await c.list_tools()
+
+    with caplog.at_level(logging.INFO, logger="editor_reels"):
+        asyncio.run(listar())
+    assert any("tools/list: 7 ferramentas" in r.getMessage() and "aplicar_cor" in r.getMessage()
+               for r in caplog.records)

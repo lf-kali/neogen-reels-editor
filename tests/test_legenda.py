@@ -54,3 +54,53 @@ def test_destaque_de_palavra_gera_um_evento_por_palavra():
 def test_srt():
     srt = legenda.gerar_srt(legenda.frases([w("Oi", 1.0, 1.5)], Legenda()))
     assert srt.startswith("1\n00:00:01,000 --> 00:00:01,750\nOi")
+
+
+def _fala(texto, inicio=0.5):
+    """Tempos parecidos com os do faster-whisper: palavra longa dura mais, pausa depois do ponto."""
+    t, saida = inicio, []
+    for p in texto.split():
+        d = 0.12 + 0.04 * len(p)
+        saida.append(w(p, round(t, 2), round(t + d, 2)))
+        t += d + 0.06 + (0.3 if p.endswith(".") else 0)
+    return saida
+
+
+def _textos(palavras, est=Legenda()):
+    return [" ".join(x["p"] for x in f["palavras"]) for f in legenda.frases(palavras, est)]
+
+
+def test_caso_real_nao_separa_artigo_nem_nome():
+    textos = _textos(_fala("Esse é um teste para o editor de Reels da NeoGen. Eu vou fazer esse take e mais um."))
+    assert textos == ["Esse é um teste", "para o editor de Reels", "da NeoGen.", "Eu vou fazer esse take", "e mais um."]
+
+
+def test_frase_nunca_termina_em_palavra_de_ligacao():
+    ligacao = {"da", "de", "do", "o", "a", "e", "que", "pra", "para", "um", "uma", "no", "na", "em", "com"}
+    for texto in ("Esse é um teste para o editor de Reels da NeoGen. Eu vou fazer esse take e mais um.",
+                  "A tela do celular que caiu no chão quebrou e a bateria da Samsung que eu troquei"):
+        for t in _textos(_fala(texto))[:-1]:
+            assert re.sub(r"[^\wà-ú]", "", t.split()[-1].lower()) not in ligacao, t
+
+
+def test_palavra_sozinha_pega_a_ultima_da_frase_anterior():
+    assert _textos(_fala("Hoje eu trouxe três dicas rápidas.")) == ["Hoje eu trouxe três", "dicas rápidas."]
+
+
+def test_palavra_sozinha_junta_com_a_vizinha_quando_cabe():
+    palavras = [w("Olha", 0.0, 0.3), w("isso", 0.9, 1.2), w("aqui.", 1.25, 1.6)]  # pausa de 0.6 s depois de "Olha"
+    assert _textos(palavras) == ["Olha isso aqui."]
+
+
+def test_ajustes_respeitam_os_limites():
+    est = Legenda()
+    for f in legenda.frases(_fala("Esse é um teste para o editor de Reels da NeoGen. Eu vou fazer esse take e mais um."), est):
+        texto = " ".join(x["p"] for x in f["palavras"])
+        assert len(texto) <= est.max_caracteres and len(f["palavras"]) <= est.max_palavras
+        assert f["palavras"][-1]["f"] - f["palavras"][0]["i"] <= est.max_duracao
+
+
+def test_palavra_de_ligacao_levada_nao_estoura_o_limite():
+    est = Legenda()
+    for f in legenda.frases(_fala("pra a pra que desconfortavelmente sim"), est):
+        assert len(" ".join(x["p"] for x in f["palavras"])) <= est.max_caracteres

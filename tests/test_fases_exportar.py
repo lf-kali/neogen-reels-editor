@@ -23,3 +23,13 @@ def test_bitrate_cabe_no_limite():
         total_mb = (v + 128) * dur / 8 / 1000
         assert total_mb < 50
     assert bitrate_alvo(10, 50) == 12000  # vídeo curto usa o teto de qualidade
+
+
+def test_invalidadas_lista_as_etapas_que_precisam_ser_refeitas():
+    from editor_reels import fases
+    estado = {"etapas": {"montagem": {}, "cor": {}, "audio": {}, "legenda": {}}}
+    assert fases.invalidadas(estado, "cor") == ["audio", "legenda"]
+    assert fases.invalidadas(estado, "legenda") == []
+    assert fases.invalidadas({"etapas": {"montagem": {}}}, "montagem") == []
+    assert fases.ultima(estado, ate="legenda") == "audio"
+    assert fases.ultima({"etapas": {"montagem": {}, "cor": {}}}, ate="audio") == "cor"

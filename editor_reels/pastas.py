@@ -6,8 +6,10 @@ Estrutura no Drive (a mesma que o aprovar-neogen e o publicador usam):
         bruto/              takes gravados (entrada)
         _editor/            transcrição, montagem e estado do editor
         previa-cortes-vN.mp4   revisão depois de cortar
+        previa-cor-vN.mp4      revisão depois de aplicar_cor
         previa-legenda-vN.mp4  revisão depois de legendar
         01.mp4              vídeo final (saída)
+        01-so-voz.mp4       mesmo vídeo só com a voz (se tratar_audio pediu so_voz)
 """
 
 from __future__ import annotations
