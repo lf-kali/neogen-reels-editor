@@ -1,0 +1,67 @@
+# Editor de Reels da NeoGen
+
+Servidor MCP em Python que edita Reels da NeoGen a partir de takes brutos no Google Drive. Quem decide os cortes é o Claude no app (lendo a transcrição); o servidor só executa. Responda sempre em português.
+
+## Quem e onde
+
+- Dono: Kali, desenvolvedor fullstack em Porto Alegre (RS). Stack de origem: NestJS, React, TypeScript e scripts em Python.
+- Máquina: Ubuntu 26.04 (Resolute), i7 11ª geração, 32 GB de RAM, sem GPU. Comandos, instalações e guias são só para Ubuntu. Nada de alternativas para Mac ou Windows.
+- Segredos ficam em `.env` por projeto ou no Secret Manager. Não colocar chaves em variáveis de ambiente do sistema.
+- A NeoGen é uma assistência técnica de celulares com busca e entrega até 7 km. Os Reels mostram a bancada (às vezes só as mãos), o Kali e a esposa na câmera, e dão atenção especial a motoboys e motoristas de app. Tom: descolado, confiável, com pegada técnica. Nunca prometer conserto em 2 horas (ainda não está em vigor).
+
+## Como o trabalho se divide
+
+- O planejamento acontece no Claude Duet (app), canal de social media da NeoGen. Lá o Claude escreve os pedidos; aqui o Claude Code faz o código, os testes e o deploy.
+- Os pedidos de cada fase chegam como texto colado. Antes de codar, mostre um plano curto e espere o ok do Kali.
+- Não mude o que o pedido não cobre. Achados fora do escopo vão para um relatório no fim, não para o código.
+- Deploy só com o ok do Kali e sempre pelo `scripts/deploy.sh`. Nenhuma mudança no GCP (permissões, segredos, serviços) sem pedir antes.
+
+## Infraestrutura
+
+- Cloud Run: projeto `neogen-editor-reels` (número 165378485831), região `southamerica-east1`, serviço `editor-reels`. O endpoint MCP é `/mcp`, e a checagem de saúde responde `{"ok":true,...}`.
+- O MCP de imagens da NeoGen (`neogen-imagens`) é outro serviço e roda no Prefect Horizon, não no Cloud Run. O editor fica no Cloud Run.
+- Deploy: `scripts/deploy.sh <PROJETO> <EMAIL> <CLIENT_ID_WEB>`, com argumentos posicionais. Se `$PROJETO` estiver vazio, use `neogen-editor-reels`. Peça o client id web ao Kali. O script concede `roles/run.builder` à conta de serviço padrão de computação (sem isso o build dá 403 no storage).
+- Logs: `gcloud run services logs read editor-reels --region southamerica-east1 --limit 50`. Os avisos de `ld.so.preload` no terminal são do PC local e não têm a ver com o serviço.
+- Proteção: login Google (`AUTH_MODO=google`, `EMAILS_PERMITIDOS` com o e-mail do Kali). O conector no app usa esse login.
+- Drive: `DRIVE_MODO=usuario`, com o refresh token OAuth do próprio Kali, porque conta de serviço não cria arquivos no Drive pessoal.
+- Segredos no Secret Manager, lidos como `:latest`: `editor-drive-client-id`, `editor-drive-client-secret`, `editor-drive-refresh-token`, `editor-google-client-secret`, `editor-jwt-chave`.
+- O app OAuth do Google está em modo de teste, então o refresh token do Drive vence em 7 dias (gerado em 13/12/2026). Para publicar em produção faltam a página inicial, a política de privacidade e os termos. Até lá, regere o token com `gerar_refresh_token.py` (o JSON do cliente fica em `~/segredos/client_secret.json`).
+
+## Fluxo do editor
+
+Pasta de cada Reels no Drive: `NeoGen Posts/1 - A revisar/<data>-<nome>/`, com os takes em `bruto/`. O servidor guarda arquivos de trabalho em `_editor/` e grava o resultado `01.mp4` na própria pasta, pronto para a skill `aprovar-neogen` mover para `2 - Aprovados`, de onde o publicador posta.
+
+Ferramentas da fase 1 (no ar):
+1. `transcrever`: faster-whisper (modelo small embutido na imagem, CPU int8), pt-BR, tempo de cada palavra, grava `_editor/transcricao.json`. Não refaz takes que não mudaram.
+2. `cortar`: recebe os trechos (arquivo, início, fim), monta em 9:16 (1080x1920, 30 fps), tira silêncios maiores que `silencio_min` e vícios de fala soltos. Folga de `respiro_inicio` 0,08 s e `respiro_fim` 0,25 s (o Whisper marca o fim da palavra cedo, e sem essa folga a última sílaba é cortada).
+3. `legendar`: frases curtas sincronizadas, queimadas com libass nas áreas livres do 9:16, fonte Inter. `correcoes` troca palavras mal transcritas sem refazer os cortes (ex.: "Rios" → "Reels").
+4. `exportar`: H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB; com `limpar=True` manda prévias e intermediários para a lixeira.
+5. `status`: trabalhos rodam em segundo plano (`na_fila`, `rodando`, `concluido`, `erro`).
+
+Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e depois da legenda. As prévias são 720x1280, CRF 23, com nome numerado (`previa-cortes-v1.mp4`...), porque o Drive mostra a versão antiga enquanto processa um arquivo sobrescrito.
+
+## Fases
+
+- Fase 1 (concluída em 13/12/2026, revisão `editor-reels-00003-dvz`): transcrever, cortar, legendar, exportar. Primeiro teste completo na pasta `2026-12-13-reels-teste`.
+- Fase 2 (acabamento): cor (correção automática de exposição e balanço de branco + LUT fixo, neutro e discreto, com cor fiel, porque o cliente precisa ver a peça e o defeito como são), áudio (ruído, volume padrão, trilha da pasta "Trilhas" do Drive com subpastas animada/tranquila/tensa, ducking na fala, opção só com a voz para quando o Kali postar com um áudio em alta pelo app). Ordem: cortar → cor → áudio → legendar → exportar.
+- Fase 3 (extras): zoom de ênfase, imagem por cima (B-roll), logo e textos animados do gancho e do CTA, capa a partir do melhor frame.
+
+## Decisões técnicas que não mudam sem o Kali
+
+- Tudo em CPU, sem GPU, com ferramentas abertas: faster-whisper (MIT) e FFmpeg. Nada de WhisperX (pede GPU) nem YOLOv8 (licença obrigaria abrir o código). O OpenShorts (MIT) serve de referência de código.
+- O servidor não tem modelo de IA próprio: o Claude no app escolhe os cortes e o gancho.
+- A marca entra pelos textos, pela legenda e pela logo, não pela cor do vídeo.
+- Versões travadas: `faster-whisper==1.2.1` com `av==18.1.1` (o PyAV 19 tirou o parâmetro `metadata_errors` que o faster-whisper usa e quebra a transcrição).
+
+## Testes
+
+- `pytest` grava a saída em `resultados-testes/` (o `conftest.py` cria um arquivo com data e hora e o `ultimo.txt`).
+- O teste do Whisper real (`tests/test_whisper_real.py`) só roda com `WHISPER_TESTE=1`. Rode antes de qualquer deploy que mexa em transcrição ou dependências.
+- O FFmpeg precisa estar instalado no sistema (`sudo apt install -y ffmpeg`).
+
+## Débitos conhecidos
+
+- A legenda quebra frases em palavras de ligação e separa nomes ("o editor de Reels da" / "NeoGen.").
+- Quando um vício removido fica colado na palavra seguinte, o `respiro_inicio` traz de volta o fim do vício. Menores: um vício de ~0,05 s some da legenda mas fica no áudio; uma palavra marcada dentro de outra pode cortar o fim do pedaço.
+- O login do conector caiu depois de cada deploy (401 `invalid_token`), e o Kali teve que reconectar. Investigar a causa (chave de assinatura, refresh, tempo de vida do token).
+- Publicar o app OAuth em produção para o refresh token do Drive não vencer.

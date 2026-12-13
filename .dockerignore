@@ -1,0 +1,9 @@
+.git
+.venv
+venv
+tests
+pastas-locais
+.env
+client_secret*.json
+token*.json
+**/__pycache__

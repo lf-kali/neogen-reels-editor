@@ -1,0 +1,170 @@
+"""Legenda em frases curtas, sincronizada pelas palavras, queimada com libass.
+
+Respeita as áreas livres do 9:16: 250 px do topo, 340 px da base e 60 px de
+cada lado (direcao-arte-neogen / reels-neogen).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import video
+from .config import Legenda
+
+TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE = 250, 340, 60
+FOLGA = 40  # distância extra da área livre
+
+
+def _ass_cor(hex_cor: str, alfa: int = 0) -> str:
+    h = hex_cor.lstrip("#")
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", h):
+        raise ValueError(f"Cor inválida: {hex_cor} (use #RRGGBB)")
+    r, g, b = h[0:2], h[2:4], h[4:6]
+    return f"&H{alfa:02X}{b}{g}{r}".upper()
+
+
+def aplicar_correcoes(palavras: list[dict], correcoes: list[dict]) -> list[dict]:
+    """Troca palavras mal transcritas. Cada correção: {"de": "neojen", "para": "NeoGen"}."""
+    if not correcoes:
+        return palavras
+    mapa = {c["de"].strip().lower(): c["para"] for c in correcoes if c.get("de")}
+    saida = []
+    for w in palavras:
+        nucleo = re.sub(r"[.,!?…:;]+$", "", w["p"])
+        pontuacao = w["p"][len(nucleo):]
+        troca = mapa.get(nucleo.lower())
+        if troca is None:
+            saida.append(w)
+        elif troca.strip():
+            saida.append({**w, "p": troca.strip() + pontuacao})
+    return saida
+
+
+def frases(palavras: list[dict], est: Legenda) -> list[dict]:
+    """Agrupa palavras em frases curtas: quebra em pontuação, pausa ou tamanho."""
+    grupos: list[list[dict]] = []
+    atual: list[dict] = []
+    for w in palavras:
+        if atual:
+            texto = " ".join(x["p"] for x in atual + [w])
+            pausa = w["i"] - atual[-1]["f"]
+            if (
+                len(texto) > est.max_caracteres
+                or len(atual) >= est.max_palavras
+                or pausa > 0.45
+                or w["f"] - atual[0]["i"] > est.max_duracao
+                or re.search(r"[.!?…]$", atual[-1]["p"])
+            ):
+                grupos.append(atual)
+                atual = []
+        atual.append(w)
+    if atual:
+        grupos.append(atual)
+
+    saida = []
+    for k, g in enumerate(grupos):
+        inicio = g[0]["i"]
+        fim = g[-1]["f"]
+        prox = grupos[k + 1][0]["i"] if k + 1 < len(grupos) else None
+        # Segura a frase na tela um pouco mais, sem encostar na próxima.
+        fim = min(fim + 0.25, prox - 0.02) if prox is not None else fim + 0.25
+        saida.append({"i": round(inicio, 3), "f": round(max(fim, inicio + 0.3), 3), "palavras": g})
+    return saida
+
+
+def _tempo_ass(t: float) -> str:
+    cs = int(round(t * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def _tempo_srt(t: float) -> str:
+    ms = int(round(t * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def _escapar(texto: str) -> str:
+    return texto.replace("\\", "\\\\").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def gerar_ass(
+    lista: list[dict], est: Legenda, posicao: str = "base", maiusculas: bool = False, destacar_palavra: bool = False
+) -> str:
+    if posicao == "centro":
+        alinhamento, margem_v = 5, 0
+    elif posicao == "topo":
+        alinhamento, margem_v = 8, TOPO_LIVRE + FOLGA
+    else:
+        alinhamento, margem_v = 2, BASE_LIVRE + FOLGA
+    margem_lado = LADO_LIVRE + FOLGA
+    estilo = (
+        f"Style: NeoGen,{est.fonte},{est.tamanho},{_ass_cor(est.cor_texto)},{_ass_cor(est.cor_destaque)},"
+        f"{_ass_cor(est.cor_contorno)},{_ass_cor(est.cor_contorno, 0x60)},-1,0,0,0,100,100,0,0,1,"
+        f"{est.contorno},0,{alinhamento},{margem_lado},{margem_lado},{margem_v},1"
+    )
+    cab = "\n".join([
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        f"PlayResX: {video.LARGURA}",
+        f"PlayResY: {video.ALTURA}",
+        "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+        "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding",
+        estilo,
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ])
+    eventos = []
+    cor_dest = _ass_cor(est.cor_destaque)
+    for fr in lista:
+        palavras = [w["p"].upper() if maiusculas else w["p"] for w in fr["palavras"]]
+        if destacar_palavra:
+            # Uma linha por palavra falada, com ela na cor de destaque (karaokê simples).
+            for k, w in enumerate(fr["palavras"]):
+                ini = w["i"] if k else fr["i"]
+                fim = fr["palavras"][k + 1]["i"] if k + 1 < len(fr["palavras"]) else fr["f"]
+                texto = " ".join(
+                    f"{{\\1c{cor_dest}}}{_escapar(p)}{{\\r}}" if j == k else _escapar(p) for j, p in enumerate(palavras)
+                )
+                eventos.append(f"Dialogue: 0,{_tempo_ass(ini)},{_tempo_ass(fim)},NeoGen,,0,0,0,,{texto}")
+        else:
+            texto = _escapar(" ".join(palavras))
+            eventos.append(f"Dialogue: 0,{_tempo_ass(fr['i'])},{_tempo_ass(fr['f'])},NeoGen,,0,0,0,,{texto}")
+    return cab + "\n" + "\n".join(eventos) + "\n"
+
+
+def gerar_srt(lista: list[dict]) -> str:
+    blocos = []
+    for k, fr in enumerate(lista, 1):
+        texto = " ".join(w["p"] for w in fr["palavras"])
+        blocos.append(f"{k}\n{_tempo_srt(fr['i'])} --> {_tempo_srt(fr['f'])}\n{texto}\n")
+    return "\n".join(blocos)
+
+
+def queimar(origem: Path, ass: Path, destino: Path, pasta_fontes: Path) -> None:
+    """Queima a legenda. Roda na pasta do .ass para não precisar escapar caminhos."""
+    filtro = f"subtitles=filename={ass.name}"
+    if pasta_fontes.is_dir():
+        filtro += f":fontsdir={pasta_fontes.resolve()}"
+    video.rodar(
+        [
+            "-i", str(origem.resolve()),
+            "-vf", filtro,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            str(destino.resolve()),
+        ],
+        cwd=ass.parent,
+    )

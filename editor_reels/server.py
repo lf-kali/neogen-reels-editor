@@ -1,0 +1,188 @@
+"""Servidor MCP remoto (Streamable HTTP) do editor de Reels da NeoGen.
+
+Quem decide o que cortar é o Claude no app, lendo a transcrição. O servidor
+só executa. Toda ferramenta pesada inicia um trabalho em segundo plano e
+espera até `esperar_segundos` por ele; se não terminar, devolve o id para
+acompanhar com `status`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+from typing import Annotated, Literal
+
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from pydantic import BaseModel, Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from . import __version__, auth, cortes, pastas, pipeline
+from .config import Config, carregar
+from .trabalhos import Gerente
+from .transcricao import Transcritor
+
+log = logging.getLogger("editor_reels")
+
+INSTRUCOES = """\
+Editor de Reels da NeoGen. Fluxo: transcrever -> (você escolhe os trechos lendo a
+transcrição) -> cortar -> o Kali aprova a prévia -> legendar -> o Kali aprova a
+prévia -> exportar (grava 01.mp4 na pasta do Reels). Sempre mostre o link da
+prévia e espere o ok antes de seguir. Se uma ferramenta devolver estado
+"rodando" ou "na_fila", chame status com o trabalho_id até ficar "concluido".
+pasta_id é o id (ou o link) da pasta do Reels em NeoGen Posts/1 - A revisar,
+que tem a subpasta bruto/ com os takes.
+"""
+
+
+class TrechoIn(BaseModel):
+    arquivo: str = Field(description="Nome do arquivo em bruto/, ex.: take1.mp4")
+    inicio: float = Field(ge=0, description="Segundo de início no arquivo")
+    fim: float = Field(gt=0, description="Segundo de fim no arquivo")
+
+
+class CorrecaoIn(BaseModel):
+    de: str = Field(description="Palavra como saiu na transcrição")
+    para: str = Field(description="Como deve aparecer na legenda (vazio apaga a palavra)")
+
+
+def _id_da_pasta(valor: str) -> str:
+    m = re.search(r"folders/([\w-]+)", valor or "")
+    return m.group(1) if m else (valor or "").strip()
+
+
+def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None, servico_drive=None):
+    """Cria o servidor FastMCP. Os parâmetros extras servem aos testes."""
+    cfg = cfg or carregar()
+    provedor, middlewares, caminho = auth.montar(cfg)
+    mcp = FastMCP("NeoGen Editor de Reels", instructions=INSTRUCOES, version=__version__,
+                  auth=provedor, middleware=middlewares)
+    transcritor = transcritor or Transcritor(cfg.whisper_modelo, cfg.whisper_pasta, cfg.whisper_threads)
+    gerente = Gerente(cfg.pasta_trabalho / "trabalhos")
+
+    def abrir(pasta_id: str) -> pastas.Pasta:
+        try:
+            return pastas.abrir(cfg, _id_da_pasta(pasta_id), servico_drive)
+        except pastas.ErroPasta as e:
+            raise ToolError(str(e)) from e
+
+    async def iniciar_e_esperar(tipo: str, pasta_id: str, funcao, esperar: float) -> dict:
+        t = gerente.iniciar(tipo, pasta_id, funcao)
+        t = await asyncio.to_thread(gerente.aguardar, t["id"], max(0.0, min(esperar, 240.0)))
+        return _resposta(t)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def transcrever(pasta_id: str, forcar: bool = False, esperar_segundos: float = 50) -> dict:
+        """Transcreve os takes de bruto/ (pt-BR, tempo de cada palavra) e guarda em
+        _editor/transcricao.json. Takes que não mudaram não são refeitos (use forcar=True para refazer)."""
+        pasta = abrir(pasta_id)
+        return await iniciar_e_esperar(
+            "transcrever", pasta_id,
+            lambda prog: pipeline.transcrever(cfg, pasta, transcritor, prog, forcar), esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def cortar(
+        pasta_id: str,
+        trechos: list[TrechoIn],
+        remover_silencios: bool = True,
+        remover_vicios: bool = True,
+        silencio_min: float = 0.35,
+        respiro_fim: Annotated[float, Field(ge=0, le=1.0)] = 0.25,
+        vicios_extras: list[str] | None = None,
+        enquadramento: Literal["preencher", "ajustar"] = "preencher",
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Corta e monta os trechos na ordem dada, em 9:16 (1080x1920), e grava
+        a prévia previa-cortes-vN.mp4 na pasta (N sobe a cada corte). Dentro de cada trecho
+        tira pausas maiores que silencio_min e vícios de fala ("é", "tipo", "né", "ãh"...)
+        quando soltos. respiro_fim é a folga em segundos depois da última palavra de cada
+        pedaço (padrão 0.25); aumente se a última sílaba ainda sair cortada.
+        enquadramento: preencher (corta as bordas) ou ajustar (quadro inteiro com fundo desfocado)."""
+        pasta = abrir(pasta_id)
+        lista = [cortes.Trecho(t.arquivo, t.inicio, t.fim) for t in trechos]
+        opc = cortes.Opcoes(remover_silencios=remover_silencios, remover_vicios=remover_vicios,
+                            silencio_min=silencio_min, respiro_fim=respiro_fim, vicios_extras=vicios_extras or [])
+        return await iniciar_e_esperar(
+            "cortar", pasta_id,
+            lambda prog: pipeline.cortar(cfg, pasta, lista, opc, enquadramento, prog), esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def legendar(
+        pasta_id: str,
+        correcoes: list[CorrecaoIn] | None = None,
+        posicao: Literal["base", "centro", "topo"] = "base",
+        maiusculas: bool = False,
+        destacar_palavra: bool = False,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Gera a legenda do vídeo montado em frases curtas sincronizadas e queima no
+        vídeo, dentro das áreas livres do 9:16. Grava previa-legenda-vN.mp4.
+        correcoes troca palavras mal transcritas sem refazer os cortes."""
+        pasta = abrir(pasta_id)
+        corr = [c.model_dump() for c in (correcoes or [])]
+        return await iniciar_e_esperar(
+            "legendar", pasta_id,
+            lambda prog: pipeline.legendar(cfg, pasta, prog, corr, posicao, maiusculas, destacar_palavra),
+            esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def exportar(pasta_id: str, limpar: bool = True, esperar_segundos: float = 50) -> dict:
+        """Gera o 01.mp4 final (H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB) na pasta
+        do Reels. Com limpar=True, manda as prévias e os vídeos intermediários para a lixeira."""
+        pasta = abrir(pasta_id)
+        return await iniciar_e_esperar(
+            "exportar", pasta_id,
+            lambda prog: pipeline.exportar_final(cfg, pasta, prog, limpar), esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": True})
+    async def status(trabalho_id: str, esperar_segundos: float = 30) -> dict:
+        """Mostra como está um trabalho (na_fila, rodando, concluido ou erro) e o
+        resultado quando terminar. Espera até esperar_segundos por uma mudança."""
+        t = await asyncio.to_thread(gerente.aguardar, trabalho_id, max(0.0, min(esperar_segundos, 240.0)))
+        if t is None:
+            raise ToolError("Não conheço esse trabalho. O servidor pode ter reiniciado: rode a ferramenta de novo.")
+        return _resposta(t)
+
+    @mcp.custom_route("/saude", methods=["GET"])
+    async def saude(_req: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, "versao": __version__, "ocupado": gerente.ocupado()})
+
+    mcp._editor = {"cfg": cfg, "gerente": gerente, "caminho": caminho}  # usado nos testes
+    return mcp
+
+
+def _resposta(t: dict) -> dict:
+    saida = {"trabalho_id": t["id"], "estado": t["estado"], "etapa": t["etapa"]}
+    if t["estado"] == "concluido":
+        saida["resultado"] = t["resultado"]
+    elif t["estado"] == "erro":
+        saida["erro"] = t["erro"]
+    else:
+        saida["dica"] = "Ainda rodando. Chame status com este trabalho_id."
+    return saida
+
+
+def app():
+    """App ASGI para o uvicorn (fábrica)."""
+    mcp = criar_app()
+    return mcp.http_app(path=mcp._editor["caminho"], stateless_http=True)
+
+
+def main() -> None:
+    import uvicorn
+
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    uvicorn.run(
+        "editor_reels.server:app",
+        factory=True,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "8080")),
+        timeout_keep_alive=75,
+    )
+
+
+if __name__ == "__main__":
+    main()
