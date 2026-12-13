@@ -23,6 +23,9 @@ Servidor MCP em Python que edita Reels da NeoGen a partir de takes brutos no Goo
 - Deploy: `scripts/deploy.sh <PROJETO> <EMAIL> <CLIENT_ID_WEB>`, com argumentos posicionais. Se `$PROJETO` estiver vazio, use `neogen-editor-reels`. Peça o client id web ao Kali. O script concede `roles/run.builder` à conta de serviço padrão de computação (sem isso o build dá 403 no storage).
 - Logs: `gcloud run services logs read editor-reels --region southamerica-east1 --limit 50`. Os avisos de `ld.so.preload` no terminal são do PC local e não têm a ver com o serviço.
 - Proteção: login Google (`AUTH_MODO=google`, `EMAILS_PERMITIDOS` com o e-mail do Kali). O conector no app usa esse login.
+- O estado do login fica no bucket `neogen-editor-reels-auth` (privado), montado com Cloud Storage FUSE em `/dados-auth` (`FASTMCP_HOME`) e criptografado com a `JWT_CHAVE`. Por isso o login sobrevive a deploys e a instâncias desligadas. O `deploy.sh` cria o bucket e dá `roles/storage.objectUser` à conta de serviço. Isso só é seguro com `--max-instances 1`. Se trocar a `JWT_CHAVE`, o Kali precisa reconectar.
+- Ao mudar a lista de ferramentas, suba `__version__` em `editor_reels/__init__.py`: com o mesmo nome e a mesma versão do servidor, o app pode continuar mostrando a lista antiga.
+- Código no GitHub: `lf-kali/neogen-reels-editor` (branch `main`).
 - Drive: `DRIVE_MODO=usuario`, com o refresh token OAuth do próprio Kali, porque conta de serviço não cria arquivos no Drive pessoal.
 - Segredos no Secret Manager, lidos como `:latest`: `editor-drive-client-id`, `editor-drive-client-secret`, `editor-drive-refresh-token`, `editor-google-client-secret`, `editor-jwt-chave`.
 - O app OAuth do Google está em modo de teste, então o refresh token do Drive vence em 7 dias (gerado em 13/12/2026). Para publicar em produção faltam a página inicial, a política de privacidade e os termos. Até lá, regere o token com `gerar_refresh_token.py` (o JSON do cliente fica em `~/segredos/client_secret.json`).
@@ -31,19 +34,23 @@ Servidor MCP em Python que edita Reels da NeoGen a partir de takes brutos no Goo
 
 Pasta de cada Reels no Drive: `NeoGen Posts/1 - A revisar/<data>-<nome>/`, com os takes em `bruto/`. O servidor guarda arquivos de trabalho em `_editor/` e grava o resultado `01.mp4` na própria pasta, pronto para a skill `aprovar-neogen` mover para `2 - Aprovados`, de onde o publicador posta.
 
-Ferramentas da fase 1 (no ar):
+Ferramentas no ar (fases 1 e 2), na ordem do fluxo:
 1. `transcrever`: faster-whisper (modelo small embutido na imagem, CPU int8), pt-BR, tempo de cada palavra, grava `_editor/transcricao.json`. Não refaz takes que não mudaram.
 2. `cortar`: recebe os trechos (arquivo, início, fim), monta em 9:16 (1080x1920, 30 fps), tira silêncios maiores que `silencio_min` e vícios de fala soltos. Folga de `respiro_inicio` 0,08 s e `respiro_fim` 0,25 s (o Whisper marca o fim da palavra cedo, e sem essa folga a última sílaba é cortada).
-3. `legendar`: frases curtas sincronizadas, queimadas com libass nas áreas livres do 9:16, fonte Inter. `correcoes` troca palavras mal transcritas sem refazer os cortes (ex.: "Rios" → "Reels").
-4. `exportar`: H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB; com `limpar=True` manda prévias e intermediários para a lixeira.
-5. `status`: trabalhos rodam em segundo plano (`na_fila`, `rodando`, `concluido`, `erro`).
+3. `aplicar_cor`: correção automática por take (exposição até ±20% em direção à mediana dos takes, balanço de branco suave até ±8%) e LUT neutro `editor_reels/luts/neutro-neogen.cube` (gerado por `scripts/gerar_lut_neutro.py`; outro LUT pela env `COR_LUT`). `intensidade_lut` de 0 a 1. Grava `previa-cor-vN.mp4`.
+4. `tratar_audio`: limpeza de ruído (`highpass` 80 Hz + `afftdn`), volume em -14 LUFS (loudnorm em duas passadas, pico -1,5 dBTP), trilha da pasta Trilhas do Drive (`TRILHAS_PASTA_ID`) com ducking na fala. `clima` escolhe a subpasta (animada/tranquila/tensa), `musica` escolhe a faixa pelo nome; sem `musica`, sorteia. `volume_trilha_db` padrão -18. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. `abrir_trilhas` mostra a pasta Trilhas.
+5. `legendar`: frases curtas sincronizadas, queimadas com libass nas áreas livres do 9:16, fonte Inter. Não termina frase em palavra de ligação nem deixa palavra sozinha. `correcoes` troca palavras mal transcritas sem refazer os cortes (ex.: "Rios" → "Reels").
+6. `exportar`: H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB; com `limpar=True` manda prévias e intermediários para a lixeira.
+7. `status`: trabalhos rodam em segundo plano (`na_fila`, `rodando`, `concluido`, `erro`).
+
+Refazer uma etapa invalida as seguintes (o resultado avisa em `etapas_para_refazer` e as prévias delas vão para a lixeira). Cor e áudio são opcionais: a legenda usa a última etapa concluída.
 
 Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e depois da legenda. As prévias são 720x1280, CRF 23, com nome numerado (`previa-cortes-v1.mp4`...), porque o Drive mostra a versão antiga enquanto processa um arquivo sobrescrito.
 
 ## Fases
 
 - Fase 1 (concluída em 13/12/2026, revisão `editor-reels-00003-dvz`): transcrever, cortar, legendar, exportar. Primeiro teste completo na pasta `2026-12-13-reels-teste`.
-- Fase 2 (acabamento): cor (correção automática de exposição e balanço de branco + LUT fixo, neutro e discreto, com cor fiel, porque o cliente precisa ver a peça e o defeito como são), áudio (ruído, volume padrão, trilha da pasta "Trilhas" do Drive com subpastas animada/tranquila/tensa, ducking na fala, opção só com a voz para quando o Kali postar com um áudio em alta pelo app). Ordem: cortar → cor → áudio → legendar → exportar.
+- Fase 2 (concluída em 13/12/2026, revisão atual `editor-reels-00007-s7t`, versão 0.2.0): cor (correção automática de exposição e balanço de branco + LUT fixo, neutro e discreto, com cor fiel, porque o cliente precisa ver a peça e o defeito como são), áudio (ruído, volume padrão, trilha da pasta "Trilhas" do Drive com subpastas animada/tranquila/tensa, ducking na fala, opção só com a voz para quando o Kali postar com um áudio em alta pelo app). Ordem: cortar → cor → áudio → legendar → exportar. Junto vieram as correções dos débitos da fase 1 (legenda, cortes e login).
 - Fase 3 (extras): zoom de ênfase, imagem por cima (B-roll), logo e textos animados do gancho e do CTA, capa a partir do melhor frame.
 
 ## Decisões técnicas que não mudam sem o Kali
@@ -61,7 +68,6 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e de
 
 ## Débitos conhecidos
 
-- A legenda quebra frases em palavras de ligação e separa nomes ("o editor de Reels da" / "NeoGen.").
-- Quando um vício removido fica colado na palavra seguinte, o `respiro_inicio` traz de volta o fim do vício. Menores: um vício de ~0,05 s some da legenda mas fica no áudio; uma palavra marcada dentro de outra pode cortar o fim do pedaço.
-- O login do conector caiu depois de cada deploy (401 `invalid_token`), e o Kali teve que reconectar. Investigar a causa (chave de assinatura, refresh, tempo de vida do token).
+- Legenda: uma palavra de ligação sozinha antes de uma pausa maior que 0,45 s ainda pode fechar a frase anterior (caso raro, baixa prioridade).
+- Áudio: abaixo de -70 LUFS a voz é tratada como muda e o loudnorm não é aplicado; esse limite não está documentado no README.
 - Publicar o app OAuth em produção para o refresh token do Drive não vencer.

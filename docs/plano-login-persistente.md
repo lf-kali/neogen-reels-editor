@@ -1,6 +1,6 @@
 # Plano: login do conector que não cai a cada deploy
 
-Status: implementado no `scripts/deploy.sh` em 13/12/2026 (bucket `neogen-editor-reels-auth`, montado em `/dados-auth`), pendente de deploy e da validação abaixo. O código Python não mudou.
+Status: implementado no `scripts/deploy.sh` e validado em 13/12/2026 (bucket `neogen-editor-reels-auth`, montado em `/dados-auth`). O login sobreviveu ao deploy da revisão `editor-reels-00007-s7t` sem reconectar. O código Python não mudou.
 
 ## Resumo
 
