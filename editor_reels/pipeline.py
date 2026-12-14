@@ -164,10 +164,12 @@ def cortar(cfg: Config, pasta: Pasta, trechos: list[cortes.Trecho], opcoes: cort
         video.gerar_previa(montado, previa)
         progresso("salvando no Drive")
         pasta.gravar(montado, "montado.mp4", "video/mp4", sub=SUB_EDITOR)
+        texto_falas = cortes.falas(palavras_saida)
         pasta.gravar_json(ARQ_MONTAGEM, {
             "duracao": round(duracao, 3),
             "clipes": [c.__dict__ for c in clipes],
             "palavras": palavras_saida,
+            "falas": texto_falas,
             "trechos": [t.__dict__ for t in trechos],
             "opcoes": opcoes.__dict__,
             "enquadramento": enquadramento,
@@ -180,6 +182,9 @@ def cortar(cfg: Config, pasta: Pasta, trechos: list[cortes.Trecho], opcoes: cort
         "duracao_s": round(duracao, 1),
         "cortes": len(clipes),
         "texto_montado": " ".join(w["p"] for w in palavras_saida),
+        "falas_montadas": texto_falas,
+        "como_ler_falas": "Tempos no vídeo montado: [início–fim] texto da fala; embaixo, cada palavra@segundo. "
+                          "Use para marcar gancho, CTA e ênfases.",
         **extra,
         "proximo_passo": "Mostre a prévia ao Kali e espere o ok antes de aplicar_cor.",
     }
@@ -293,7 +298,8 @@ def tratar_audio(cfg: Config, pasta: Pasta, progresso: Progresso, abrir_trilhas:
 
 
 def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[dict] | None = None,
-             posicao: str = "base", maiusculas: bool = False, destacar_palavra: bool = False) -> dict:
+             posicao: str = "base", maiusculas: bool | None = None, destacar_palavra: bool | None = None,
+             estilo: str | None = None) -> dict:
     estado = _estado(pasta)
     origem_etapa = fases.ultima(estado, ate="legenda")
     montagem = pasta.ler_json(ARQ_MONTAGEM)
@@ -302,14 +308,14 @@ def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[di
     palavras = legenda.aplicar_correcoes(montagem["palavras"], correcoes or [])
     if not palavras:
         raise ValueError("O vídeo montado não tem fala para legendar.")
-    lista = legenda.frases(palavras, cfg.legenda)
+    lista = legenda.frases(palavras, legenda.limites(cfg.legenda, estilo))
     with _temp(cfg) as tmp:
         progresso("baixando o vídeo montado")
         origem = tmp / "origem.mp4"
         if not pasta.baixar_nome(estado["etapas"][origem_etapa]["arquivo"], origem, sub=SUB_EDITOR):
             raise ValueError("Não achei o vídeo montado em _editor/. Rode cortar de novo.")
         ass = tmp / "legenda.ass"
-        ass.write_text(legenda.gerar_ass(lista, cfg.legenda, posicao, maiusculas, destacar_palavra), "utf-8")
+        ass.write_text(legenda.gerar_ass(lista, cfg.legenda, posicao, maiusculas, destacar_palavra, estilo), "utf-8")
         srt = tmp / "legenda.srt"
         srt.write_text(legenda.gerar_srt(lista), "utf-8")
         progresso(f"queimando {len(lista)} frases de legenda")
@@ -324,9 +330,11 @@ def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[di
         pasta.gravar(srt, "legenda.srt", "application/x-subrip", sub=SUB_EDITOR)
         link = _gravar_previa(pasta, previa, PREVIA_LEGENDA)
     _registrar(pasta, estado, "legenda", {
-        "arquivo": "legendado.mp4", "frases": len(lista), "correcoes": correcoes or [], "em": time.time()})
+        "arquivo": "legendado.mp4", "frases": len(lista), "correcoes": correcoes or [], "estilo": estilo,
+        "em": time.time()})
     return {
         "previa": link,
+        **({"estilo": estilo} if estilo else {}),
         "frases": [f"[{f['i']:.1f}] " + " ".join(w["p"] for w in f["palavras"]) for f in lista],
         "proximo_passo": "Mostre a prévia ao Kali. Erro de palavra se corrige com correcoes, sem recortar.",
     }

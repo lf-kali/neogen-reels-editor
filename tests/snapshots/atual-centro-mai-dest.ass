@@ -1,0 +1,23 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: NeoGen,Space Grotesk,78,&H00F6FAFC,&H00C84F1F,&H00181A1B,&H60181A1B,-1,0,0,0,100,100,0,0,1,7,0,5,100,100,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.50,0:00:00.85,NeoGen,,0,0,0,,{\1c&H00C84F1F}HOJE{\r} EU TROCO A TELA
+Dialogue: 0,0:00:00.85,0:00:01.00,NeoGen,,0,0,0,,HOJE {\1c&H00C84F1F}EU{\r} TROCO A TELA
+Dialogue: 0,0:00:01.00,0:00:01.45,NeoGen,,0,0,0,,HOJE EU {\1c&H00C84F1F}TROCO{\r} A TELA
+Dialogue: 0,0:00:01.45,0:00:01.55,NeoGen,,0,0,0,,HOJE EU TROCO {\1c&H00C84F1F}A{\r} TELA
+Dialogue: 0,0:00:01.55,0:00:01.93,NeoGen,,0,0,0,,HOJE EU TROCO A {\1c&H00C84F1F}TELA{\r}
+Dialogue: 0,0:00:01.95,0:00:02.25,NeoGen,,0,0,0,,{\1c&H00C84F1F}(DO){\r} IPHONE.
+Dialogue: 0,0:00:02.25,0:00:03.05,NeoGen,,0,0,0,,(DO) {\1c&H00C84F1F}IPHONE.{\r}
+Dialogue: 0,0:00:03.60,0:00:03.95,NeoGen,,0,0,0,,{\1c&H00C84F1F}CHAMA{\r} A NEOGEN!
+Dialogue: 0,0:00:03.95,0:00:04.05,NeoGen,,0,0,0,,CHAMA {\1c&H00C84F1F}A{\r} NEOGEN!
+Dialogue: 0,0:00:04.05,0:00:04.85,NeoGen,,0,0,0,,CHAMA A {\1c&H00C84F1F}NEOGEN!{\r}

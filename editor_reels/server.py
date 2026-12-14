@@ -39,6 +39,10 @@ essas etapas de novo, na ordem. Se uma ferramenta devolver estado
 "rodando" ou "na_fila", chame status com o trabalho_id até ficar "concluido".
 pasta_id é o id (ou o link) da pasta do Reels em NeoGen Posts/1 - A revisar,
 que tem a subpasta bruto/ com os takes.
+O cortar devolve falas_montadas: as falas já no tempo do vídeo montado
+(palavra@segundo); use esses tempos, não os da transcrição, para marcar gancho,
+CTA e ênfases. Na legendar, prefira estilo="neogen" (padrão da marca); caixa,
+classico e impacto são as outras opções. Sem estilo sai a legenda simples antiga.
 """
 
 
@@ -113,7 +117,9 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         tira pausas maiores que silencio_min e vícios de fala ("é", "tipo", "né", "ãh"...)
         quando soltos. respiro_fim é a folga em segundos depois da última palavra de cada
         pedaço (padrão 0.25); aumente se a última sílaba ainda sair cortada.
-        enquadramento: preencher (corta as bordas) ou ajustar (quadro inteiro com fundo desfocado)."""
+        enquadramento: preencher (corta as bordas) ou ajustar (quadro inteiro com fundo desfocado).
+        Devolve falas_montadas: as falas no tempo do vídeo montado, no formato do transcrever
+        ([início–fim] texto e embaixo palavra@segundo), também gravadas em _editor/montagem.json."""
         pasta = abrir(pasta_id)
         lista = [cortes.Trecho(t.arquivo, t.inicio, t.fim) for t in trechos]
         opc = cortes.Opcoes(remover_silencios=remover_silencios, remover_vicios=remover_vicios,
@@ -167,18 +173,25 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         pasta_id: str,
         correcoes: list[CorrecaoIn] | None = None,
         posicao: Literal["base", "centro", "topo"] = "base",
-        maiusculas: bool = False,
-        destacar_palavra: bool = False,
+        maiusculas: bool | None = None,
+        destacar_palavra: bool | None = None,
+        estilo: Literal["neogen", "caixa", "classico", "impacto"] | None = None,
         esperar_segundos: float = 50,
     ) -> dict:
         """Gera a legenda do vídeo montado em frases curtas sincronizadas e queima no
         vídeo, dentro das áreas livres do 9:16. Grava previa-legenda-vN.mp4.
-        correcoes troca palavras mal transcritas sem refazer os cortes."""
+        correcoes troca palavras mal transcritas sem refazer os cortes.
+        estilo (recomendado: neogen; sem estilo sai a legenda simples de antes):
+        - neogen: Space Grotesk 78, branco, contorno grafite, palavra falada em amarelo, entrada pop.
+        - caixa: Inter 64, branco sobre caixa azul da marca, palavra falada em amarelo, entrada fade.
+        - classico: Inter SemiBold 62, branco, contorno preto e sombra, sem destaque nem animação.
+        - impacto: Space Grotesk 96 em maiúsculas, até 2 palavras por vez, palavra falada em amarelo, pop.
+        maiusculas e destacar_palavra, quando passados, valem por cima do estilo."""
         pasta = abrir(pasta_id)
         corr = [c.model_dump() for c in (correcoes or [])]
         return await iniciar_e_esperar(
             "legendar", pasta_id,
-            lambda prog: pipeline.legendar(cfg, pasta, prog, corr, posicao, maiusculas, destacar_palavra),
+            lambda prog: pipeline.legendar(cfg, pasta, prog, corr, posicao, maiusculas, destacar_palavra, estilo),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})

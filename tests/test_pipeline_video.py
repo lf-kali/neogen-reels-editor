@@ -1,9 +1,12 @@
 """Fluxo completo com vídeos de exemplo gerados pelo FFmpeg e uma pasta local
 no lugar do Drive. A transcrição é falsa (tempos fixos) para não baixar modelo."""
 
+import json
 import subprocess
 
-from editor_reels import cortes, pastas, pipeline, video
+import pytest
+
+from editor_reels import cortes, estilos_legenda, pastas, pipeline, video
 from tests.conftest import TranscritorFalso
 
 
@@ -30,6 +33,12 @@ def test_fluxo_completo(ambiente):
     r = pipeline.cortar(cfg, pasta, trechos, cortes.Opcoes(), "preencher", etapas.append)
     assert "Ãh," not in r["texto_montado"] and "né?" not in r["texto_montado"]
     assert r["texto_montado"].startswith("hoje eu vou te mostrar")
+    # Falas no tempo do vídeo montado, no formato do transcrever, também gravadas em _editor/montagem.json.
+    assert r["falas_montadas"].splitlines()[0].startswith("[0.") and "hoje@" in r["falas_montadas"]
+    montagem = json.loads((dir_pasta / "_editor" / "montagem.json").read_text("utf-8"))
+    assert montagem["falas"] == r["falas_montadas"]
+    palavra = next(p for p in montagem["palavras"] if p["p"] == "bateria")
+    assert f"bateria@{palavra['i']:.2f}" in r["falas_montadas"]
     assert 5.0 < r["duracao_s"] < 9.0  # pausas e vícios saíram de ~10.4 s de trechos
     assert (dir_pasta / "previa-cortes-v1.mp4").is_file()
     assert video.sondar(dir_pasta / "_editor" / "montado.mp4").largura == 1080
@@ -128,3 +137,26 @@ def test_erros_claros(ambiente):
         pipeline.legendar(cfg, pasta, print)
     with pytest.raises(pastas.ErroPasta):
         pastas.abrir(cfg, "../fora")
+
+
+@pytest.mark.parametrize("estilo", estilos_legenda.NOMES)
+def test_cada_estilo_queima_legenda_fora_da_base_livre(ambiente, estilo):
+    cfg, dir_pasta = ambiente
+    pasta = pastas.abrir(cfg, dir_pasta.name)
+    pipeline.transcrever(cfg, pasta, TranscritorFalso(), lambda _: None)
+    pipeline.cortar(cfg, pasta, [cortes.Trecho("take1.mp4", 0.0, 5.8)], cortes.Opcoes(), "preencher", lambda _: None)
+    r = pipeline.legendar(cfg, pasta, lambda _: None, estilo=estilo)
+    assert r["estilo"] == estilo
+
+    def recorte(arquivo, y, altura):
+        res = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(arquivo), "-frames:v", "1",
+                              "-vf", f"crop=1080:{altura}:0:{y},format=gray", "-f", "rawvideo", "-"],
+                             capture_output=True, check=True)
+        return res.stdout
+
+    montado, legendado = dir_pasta / "_editor" / "montado.mp4", dir_pasta / "_editor" / "legendado.mp4"
+    faixa = sum(1 for x, y in zip(recorte(montado, 1180, 400), recorte(legendado, 1180, 400)) if abs(x - y) > 40)
+    base = sum(1 for x, y in zip(recorte(montado, 1580, 340), recorte(legendado, 1580, 340)) if abs(x - y) > 40)
+    assert faixa > 2000 and base < 200
+    estado = json.loads((dir_pasta / "_editor" / "estado.json").read_text("utf-8"))
+    assert estado["etapas"]["legenda"]["estilo"] == estilo
