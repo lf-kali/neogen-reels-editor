@@ -28,7 +28,7 @@ Servidor MCP em Python que edita Reels da NeoGen a partir de takes brutos no Goo
 - Código no GitHub: `lf-kali/neogen-reels-editor` (branch `main`).
 - Drive: `DRIVE_MODO=usuario`, com o refresh token OAuth do próprio Kali, porque conta de serviço não cria arquivos no Drive pessoal.
 - Segredos no Secret Manager, lidos como `:latest`: `editor-drive-client-id`, `editor-drive-client-secret`, `editor-drive-refresh-token`, `editor-google-client-secret`, `editor-jwt-chave`.
-- O app OAuth do Google está em modo de teste, então o refresh token do Drive vence em 7 dias (gerado em 13/12/2026). Para publicar em produção faltam a página inicial, a política de privacidade e os termos. Até lá, regere o token com `gerar_refresh_token.py` (o JSON do cliente fica em `~/segredos/client_secret.json`).
+- O app OAuth do Google está publicado em Produção (13/12/2026), então o refresh token do Drive não vence em 7 dias; ele só cai se ficar ~6 meses sem uso, se a senha da conta mudar ou se o acesso do app for removido. Token atual: versão 3 de `editor-drive-refresh-token` (13/12/2026; versões 1 e 2 desativadas). Para regerar: rode `gerar_refresh_token.py` com o JSON do cliente desktop do Drive (`~/Documentos/neogen-auto-post/segredos/desktop/client_secret_…jblg….json`, o mesmo de `editor-drive-client-id`), mande a última linha direto para `gcloud secrets versions add editor-drive-refresh-token --data-file=-` sem mostrar nem salvar, faça um deploy (o segredo `:latest` só é lido quando a instância sobe) e desative a versão antiga.
 
 ## Fluxo do editor
 
@@ -50,7 +50,7 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e de
 ## Fases
 
 - Fase 1 (concluída em 13/12/2026, revisão `editor-reels-00003-dvz`): transcrever, cortar, legendar, exportar. Primeiro teste completo na pasta `2026-12-13-reels-teste`.
-- Fase 2 (concluída em 13/12/2026, versão 0.2.0; revisão atual `editor-reels-00008-7wk`, com o ajuste de quebra da legenda): cor (correção automática de exposição e balanço de branco + LUT fixo, neutro e discreto, com cor fiel, porque o cliente precisa ver a peça e o defeito como são), áudio (ruído, volume padrão, trilha da pasta "Trilhas" do Drive com subpastas animada/tranquila/tensa, ducking na fala, opção só com a voz para quando o Kali postar com um áudio em alta pelo app). Ordem: cortar → cor → áudio → legendar → exportar. Junto vieram as correções dos débitos da fase 1 (legenda, cortes e login).
+- Fase 2 (concluída em 13/12/2026, versão 0.2.0; ajuste de quebra da legenda na `editor-reels-00008-7wk`; revisão atual `editor-reels-00009-kk4`, com o token do Drive novo): cor (correção automática de exposição e balanço de branco + LUT fixo, neutro e discreto, com cor fiel, porque o cliente precisa ver a peça e o defeito como são), áudio (ruído, volume padrão, trilha da pasta "Trilhas" do Drive com subpastas animada/tranquila/tensa, ducking na fala, opção só com a voz para quando o Kali postar com um áudio em alta pelo app). Ordem: cortar → cor → áudio → legendar → exportar. Junto vieram as correções dos débitos da fase 1 (legenda, cortes e login).
 - Fase 3 (extras): zoom de ênfase, imagem por cima (B-roll), logo e textos animados do gancho e do CTA, capa a partir do melhor frame.
 
 ## Decisões técnicas que não mudam sem o Kali
@@ -69,4 +69,3 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e de
 ## Débitos conhecidos
 
 - Legenda (casos raros, baixa prioridade): texto que termina numa palavra de ligação sozinha depois de pausa, com a linha anterior também terminando em ligação, sai "numa dos" | "as"; uma palavra que abre frase fica sozinha quando a frase seguinte já tem 5 palavras ("Pronto." | "E" | "agora vamos trocar a tela."); frase de uma palavra com menos de 0,3 s pode encostar no início da seguinte.
-- Publicar o app OAuth em produção para o refresh token do Drive não vencer.
