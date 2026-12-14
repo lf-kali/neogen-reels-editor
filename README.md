@@ -1,4 +1,4 @@
-# Editor de Reels da NeoGen (fases 1 e 2)
+# Editor de Reels da NeoGen (fases 1 a 3)
 
 Servidor MCP remoto (Streamable HTTP) que edita os Reels da NeoGen a partir dos takes no Google Drive. Quem decide o que cortar é o Claude no app, lendo a transcrição. O servidor só executa.
 
@@ -15,10 +15,10 @@ Cor e áudio são opcionais: sem eles o fluxo é o da fase 1 (cortar → legenda
 | Ferramenta | O que faz |
 |---|---|
 | `transcrever(pasta_id)` | Transcreve os takes de `bruto/` com faster-whisper (pt-BR, tempo de cada palavra). Guarda em `_editor/transcricao.json` e não refaz take que não mudou. |
-| `cortar(pasta_id, trechos)` | Monta os trechos (arquivo, início, fim) na ordem, em 9:16 1080x1920. Tira pausas e vícios de fala ("é", "tipo", "né", "ãh") dentro dos trechos. Grava `previa-cortes-vN.mp4` (N sobe a cada corte; a anterior vai para a lixeira). `respiro_fim` (padrão 0.25 s) é a folga depois da última palavra de cada pedaço. |
+| `cortar(pasta_id, trechos)` | Monta os trechos (arquivo, início, fim) na ordem, em 9:16 1080x1920. Tira pausas e vícios de fala ("é", "tipo", "né", "ãh") dentro dos trechos. Grava `previa-cortes-vN.mp4` (N sobe a cada corte; a anterior vai para a lixeira). `respiro_fim` (padrão 0.25 s) é a folga depois da última palavra de cada pedaço. Devolve `falas_montadas`: as falas no tempo do vídeo montado, no formato do `transcrever` (`[início–fim] texto` e embaixo `palavra@segundo`), também gravadas no campo `falas` de `_editor/montagem.json`. |
 | `aplicar_cor(pasta_id)` | Iguala os takes (exposição puxada para a mediana dos takes, no máximo ±20%; balanço de branco gray-world pela metade, no máximo ±8% por canal) e aplica o LUT neutro. `intensidade_lut` vai de 0 (só a correção) a 1. Grava `_editor/cor.mp4` e `previa-cor-vN.mp4` (720x1280). |
 | `tratar_audio(pasta_id)` | Corta grave abaixo de 80 Hz, reduz ruído leve (`afftdn`) e nivela a voz em -14 LUFS e pico de -1.5 dBTP (`loudnorm` em duas passadas). Com `clima` (animada, tranquila, tensa), põe uma trilha de `Trilhas/<clima>`: sorteada, ou a de nome `musica`. A trilha abaixa sozinha quando alguém fala (`sidechaincompress`) e volta entre as falas; `volume_trilha_db` (padrão -18) é o volume dela. Sem a pasta ou sem música, segue só com a voz e avisa. Se a voz medir abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado traz `volume_voz_antes_lufs: null`. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. |
-| `legendar(pasta_id)` | Legenda em frases curtas sincronizadas (sem terminar frase em artigo ou preposição e sem palavra sozinha), queimada no vídeo dentro das áreas livres (250 px topo, 340 px base, 60 px lados). `correcoes` troca palavra mal transcrita sem recortar. Grava `previa-legenda-vN.mp4`. |
+| `legendar(pasta_id)` | Legenda em frases curtas sincronizadas (sem terminar frase em artigo ou preposição e sem palavra sozinha), queimada no vídeo dentro das áreas livres (250 px topo, 340 px base, 60 px lados). `correcoes` troca palavra mal transcrita sem recortar. `estilo` escolhe uma predefinição (veja "Estilos de legenda"); sem `estilo`, sai a legenda simples de antes. Grava `previa-legenda-vN.mp4`. |
 | `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels a partir da etapa mais recente (legenda, áudio, cor ou montagem) e manda prévias e intermediários para a lixeira. Se `tratar_audio` rodou com `so_voz`, grava também `01-so-voz.mp4`: o mesmo vídeo, legenda incluída, só com a voz, para postar com um áudio em alta do app. |
 | `status(trabalho_id)` | Acompanha um trabalho. Toda ferramenta pesada espera até `esperar_segundos` e, se não terminar, devolve o id. |
 
@@ -28,7 +28,7 @@ Arquivos que o servidor cria na pasta do Reels:
 
 ```
 _editor/transcricao.json   transcrição (fica)
-_editor/montagem.json      cortes e palavras no tempo do vídeo montado (fica)
+_editor/montagem.json      cortes, palavras e falas no tempo do vídeo montado (fica)
 _editor/estado.json        etapas já feitas (fica)
 _editor/legenda.ass, .srt  legenda (fica)
 _editor/montado.mp4        intermediário (sai no exportar)
@@ -55,9 +55,32 @@ O LUT padrão é `editor_reels/luts/neutro-neogen.cube` (33³): só uma curva S 
 
 `TRILHAS_PASTA_ID` é o id da pasta "Trilhas" no Drive, com uma subpasta por clima: `animada`, `tranquila`, `tensa` (maiúscula na primeira letra também vale). Formatos aceitos: mp3, m4a, aac, wav, ogg, flac, opus. Música mais curta que o vídeo repete; no fim, fade de 1.5 s. O `scripts/deploy.sh` já põe o id da pasta da NeoGen.
 
-## Cores da legenda
+## Estilos de legenda
 
-Os padrões vêm do resumo de marca da skill anuncio-whatsapp-neogen: texto cimento `#FCFAF6`, contorno ink `#1B1A18`, destaque primary `#1F4FC8` (só com `destacar_palavra`). Muda pelas variáveis `LEGENDA_COR_*`.
+`legendar(estilo=...)`. As predefinições ficam em `editor_reels/estilos_legenda.py` (só dados: tamanho, cor, contorno e animação se ajustam ali, sem mexer na lógica). Valores em pixels do vídeo final 1080x1920.
+
+| estilo | fonte | texto | palavra falada | fundo | entrada |
+|---|---|---|---|---|---|
+| `neogen` (recomendado) | Space Grotesk Bold 78 | branco | amarelo-sol | contorno grafite 6 | pop |
+| `caixa` | Inter Bold 64 | branco | amarelo-sol | caixa azul da marca, 90% | fade |
+| `classico` | Inter SemiBold 62 | branco | sem destaque | contorno preto 4, sombra 2 | nenhuma |
+| `impacto` | Space Grotesk Bold 96, maiúsculas, até 2 palavras por frase | branco | amarelo-sol | contorno grafite 8 | pop |
+
+- A palavra falada vira um evento ASS por palavra, com só ela colorida (sem `\k`). Nas pausas entre palavras a frase fica sem destaque; pausa menor que 0,12 s mantém a cor na palavra anterior, para não piscar.
+- `pop` (85% → 100% em 90 ms) e `fade` (80 ms) só na entrada da frase; nada de animação de saída.
+- `posicao`, `maiusculas` e `destacar_palavra` passados explicitamente valem por cima do estilo.
+- Buraco de até 50 ms entre duas frases é fechado, e uma frase nunca passa por cima da seguinte.
+- O estilo `caixa` sai em duas camadas: a caixa inteira embaixo e o texto com o destaque por cima. Numa camada só, a libass desenha uma caixa por trecho de cor e as caixas semitransparentes se sobrepõem em faixas.
+
+Sem `estilo`, a legenda é a de antes: texto cimento `#FCFAF6`, contorno ink `#1B1A18`, destaque primary `#1F4FC8` (só com `destacar_palavra`), que mudam pelas variáveis `LEGENDA_COR_*`.
+
+## Cores e fontes da marca
+
+Num lugar só, `editor_reels/marca.py`, para a legenda e os textos e gráficos das próximas sessões: azul da logo `#1F4FC8`, amarelo-sol `#FFC93C`, grafite `#1B1A18`, cimento `#FCFAF6`. As fontes ficam em `fontes/` (Space Grotesk Bold, Inter Bold e Inter SemiBold), passadas para a libass por `fontsdir`; a legenda não depende de fonte do sistema.
+
+## Tempo das palavras no vídeo montado
+
+O `montar` corta cada trecho com o número exato de amostras de áudio e o número de quadros contado pelo tempo acumulado, e junta vídeo e áudio em `concat` separados. Assim o áudio do montado tem exatamente a duração da soma dos cortes (a base do tempo das palavras) e o vídeo nunca se afasta mais de meio quadro, sem acumular. Antes, cada corte crescia uns 26 ms (o primeiro quadro começava atrasado e o `concat` completava o áudio até o fim do quadro), e com 12 cortes a legenda chegava ao fim 0,3 s atrasada.
 
 ## Drive: por que não conta de serviço
 
@@ -148,11 +171,12 @@ O login do conector sobrevive a deploys e a instâncias desligadas: o estado do 
 O código já tem o lugar delas (`editor_reels/fases/`). Cada etapa grava um MP4 em `_editor/` e se registra em `estado.json`; a legenda lê a última etapa anterior a ela, e o exportar pega a última de todas.
 
 - Fase 2 (pronta): `fases/cor.py` e `fases/audio.py`, entre montagem e legenda.
-- Fase 3: ênfase (zoom), sobreposição (B-roll, logo, textos animados) e capa a partir do melhor frame.
+- Fase 3, sessão 1 (pronta): estilos de legenda e tempo das palavras no vídeo montado.
+- Fase 3, próximas sessões: textos e logo, zoom e B-roll, capa (sessão 2); gráficos animados (sessão 3).
 
 ## Licenças
 
 - faster-whisper: MIT. FastMCP: Apache 2.0. google-api-python-client e google-auth: Apache 2.0. uvicorn: BSD.
 - FFmpeg do Debian (com libx264, GPL): usado como programa separado num servidor privado, sem distribuição.
-- Space Grotesk (em `fontes/`): SIL Open Font License, texto em `fontes/OFL-SpaceGrotesk.txt`. Inter: OFL, instalada pelo pacote `fonts-inter`.
+- Space Grotesk e Inter (em `fontes/`): SIL Open Font License, textos em `fontes/OFL-SpaceGrotesk.txt` e `fontes/OFL-Inter.txt` (Inter 4.1, de github.com/rsms/inter). O pacote `fonts-inter` continua no Dockerfile, mas a legenda usa os arquivos de `fontes/`.
 - Nenhum trecho do OpenShorts foi copiado; ele serviu só de referência de arquitetura. Fora do projeto: WhisperX (pede GPU) e YOLOv8 (AGPL).

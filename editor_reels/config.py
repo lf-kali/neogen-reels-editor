@@ -10,6 +10,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import marca
+
 
 def _env(nome: str, padrao: str = "") -> str:
     return os.environ.get(nome, padrao).strip()
@@ -33,11 +35,11 @@ def _env_lista(nome: str) -> list[str]:
 class Legenda:
     """Estilo da legenda queimada. Cores em #RRGGBB."""
 
-    fonte: str = "Space Grotesk"
+    fonte: str = marca.FONTE_TITULO
     tamanho: int = 78
-    cor_texto: str = "#FCFAF6"  # cimento (anuncio-whatsapp-neogen)
-    cor_contorno: str = "#1B1A18"  # ink (anuncio-whatsapp-neogen)
-    cor_destaque: str = "#1F4FC8"  # primary; só usada se destacar_palavra=True
+    cor_texto: str = marca.CIMENTO
+    cor_contorno: str = marca.GRAFITE
+    cor_destaque: str = marca.AZUL  # só usada se destacar_palavra=True
     contorno: int = 7
     max_caracteres: int = 26
     max_palavras: int = 5

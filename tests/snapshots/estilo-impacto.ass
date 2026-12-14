@@ -1,0 +1,29 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: NeoGen,Space Grotesk,96,&H00FFFFFF,&H00FFFFFF,&H00181A1B,&H00000000,-1,0,0,0,100,100,0,0,1,8,0,2,100,100,380,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.50,0:00:00.80,NeoGen,,0,0,0,,{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}{\1c&H3CC9FF&}HOJE{\1c&HFFFFFF&}
+Dialogue: 0,0:00:00.80,0:00:00.85,NeoGen,,0,0,0,,HOJE
+Dialogue: 0,0:00:00.85,0:00:01.00,NeoGen,,0,0,0,,{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}{\1c&H3CC9FF&}EU{\1c&HFFFFFF&} TROCO
+Dialogue: 0,0:00:01.00,0:00:01.40,NeoGen,,0,0,0,,EU {\1c&H3CC9FF&}TROCO{\1c&HFFFFFF&}
+Dialogue: 0,0:00:01.40,0:00:01.45,NeoGen,,0,0,0,,EU TROCO
+Dialogue: 0,0:00:01.45,0:00:01.55,NeoGen,,0,0,0,,{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}{\1c&H3CC9FF&}A{\1c&HFFFFFF&} TELA
+Dialogue: 0,0:00:01.55,0:00:01.90,NeoGen,,0,0,0,,A {\1c&H3CC9FF&}TELA{\1c&HFFFFFF&}
+Dialogue: 0,0:00:01.90,0:00:01.95,NeoGen,,0,0,0,,A TELA
+Dialogue: 0,0:00:01.95,0:00:02.25,NeoGen,,0,0,0,,{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}{\1c&H3CC9FF&}(DO){\1c&HFFFFFF&} IPHONE.
+Dialogue: 0,0:00:02.25,0:00:02.80,NeoGen,,0,0,0,,(DO) {\1c&H3CC9FF&}IPHONE.{\1c&HFFFFFF&}
+Dialogue: 0,0:00:02.80,0:00:03.05,NeoGen,,0,0,0,,(DO) IPHONE.
+Dialogue: 0,0:00:03.60,0:00:03.90,NeoGen,,0,0,0,,{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}{\1c&H3CC9FF&}CHAMA{\1c&HFFFFFF&}
+Dialogue: 0,0:00:03.90,0:00:03.95,NeoGen,,0,0,0,,CHAMA
+Dialogue: 0,0:00:03.95,0:00:04.05,NeoGen,,0,0,0,,{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}{\1c&H3CC9FF&}A{\1c&HFFFFFF&} NEOGEN!
+Dialogue: 0,0:00:04.05,0:00:04.60,NeoGen,,0,0,0,,A {\1c&H3CC9FF&}NEOGEN!{\1c&HFFFFFF&}
+Dialogue: 0,0:00:04.60,0:00:04.85,NeoGen,,0,0,0,,A NEOGEN!

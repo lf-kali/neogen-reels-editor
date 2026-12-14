@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 from fastmcp import Client
 
-from editor_reels import __version__, auth, server
+from editor_reels import __version__, auth, estilos_legenda, server
 from tests.conftest import TranscritorFalso
 
 
@@ -21,10 +21,14 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ != "0.1.0"  # a fase 2 mudou a lista
+            assert c.server_info.version == __version__ == "0.3.0"  # a fase 3 mudou o schema de legendar e cortar
             nomes = sorted(t.name for t in await c.list_tools())
             assert nomes == ["aplicar_cor", "cortar", "exportar", "legendar", "status", "transcrever",
                              "tratar_audio"]
+            legendar = next(t for t in await c.list_tools() if t.name == "legendar")
+            opcoes = legendar.input_schema["properties"]["estilo"]["anyOf"][0]["enum"]
+            assert tuple(opcoes) == estilos_legenda.NOMES  # o app vê as opções no schema
+            assert "neogen" in legendar.description and "impacto" in legendar.description
             r = _dados(await c.call_tool("transcrever", {"pasta_id": dir_pasta.name, "esperar_segundos": 0}))
             tid = r["trabalho_id"]
             for _ in range(60):
@@ -38,6 +42,7 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
                 "trechos": [{"arquivo": "take1.mp4", "inicio": 0, "fim": 5.8}]}))
             assert r["estado"] == "concluido", r
             assert r["resultado"]["previa"].endswith("previa-cortes-v1.mp4")
+            assert "hoje@" in r["resultado"]["falas_montadas"]
             r = _dados(await c.call_tool("cortar", {
                 "pasta_id": dir_pasta.name, "esperar_segundos": 120, "respiro_fim": 0.4,
                 "trechos": [{"arquivo": "take1.mp4", "inicio": 0, "fim": 5.8}]}))
@@ -58,6 +63,14 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             assert r["resultado"]["trilha"] is None and "TRILHAS_PASTA_ID" in r["resultado"]["avisos"][0]
             r = _dados(await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "esperar_segundos": 120}))
             assert r["estado"] == "concluido", r
+            r = _dados(await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "esperar_segundos": 120,
+                                                      "estilo": "caixa", "maiusculas": True}))
+            assert r["estado"] == "concluido", r
+            assert r["resultado"]["estilo"] == "caixa"
+            assert "BorderStyle" in (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
+            assert ",3,14,0,2," in (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
+            res = await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "estilo": "neon"}, raise_on_error=False)
+            assert res.is_error  # fora do enum
             r = _dados(await c.call_tool("exportar", {"pasta_id": dir_pasta.name, "esperar_segundos": 120}))
             assert r["estado"] == "concluido", r
             assert r["resultado"]["tamanho_mb"] < 50

@@ -7,10 +7,12 @@ cada lado (direcao-arte-neogen / reels-neogen).
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from . import video
 from .config import Legenda
+from .estilos_legenda import DESTAQUE_PADRAO, ESTILOS, NOMES, EstiloLegenda
 
 TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE = 250, 340, 60
 FOLGA = 40  # distância extra da área livre
@@ -173,22 +175,17 @@ def _escapar(texto: str) -> str:
     return texto.replace("\\", "\\\\").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def gerar_ass(
-    lista: list[dict], est: Legenda, posicao: str = "base", maiusculas: bool = False, destacar_palavra: bool = False
-) -> str:
+def _alinhamento(posicao: str) -> tuple[int, int]:
+    """Alinhamento ASS (teclado numérico) e MarginV, respeitando as áreas livres do 9:16."""
     if posicao == "centro":
-        alinhamento, margem_v = 5, 0
-    elif posicao == "topo":
-        alinhamento, margem_v = 8, TOPO_LIVRE + FOLGA
-    else:
-        alinhamento, margem_v = 2, BASE_LIVRE + FOLGA
-    margem_lado = LADO_LIVRE + FOLGA
-    estilo = (
-        f"Style: NeoGen,{est.fonte},{est.tamanho},{_ass_cor(est.cor_texto)},{_ass_cor(est.cor_destaque)},"
-        f"{_ass_cor(est.cor_contorno)},{_ass_cor(est.cor_contorno, 0x60)},-1,0,0,0,100,100,0,0,1,"
-        f"{est.contorno},0,{alinhamento},{margem_lado},{margem_lado},{margem_v},1"
-    )
-    cab = "\n".join([
+        return 5, 0
+    if posicao == "topo":
+        return 8, TOPO_LIVRE + FOLGA
+    return 2, BASE_LIVRE + FOLGA
+
+
+def _cabecalho(linha_estilo: str) -> str:
+    return "\n".join([
         "[Script Info]",
         "ScriptType: v4.00+",
         f"PlayResX: {video.LARGURA}",
@@ -200,11 +197,33 @@ def gerar_ass(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding",
-        estilo,
+        linha_estilo,
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ])
+
+
+def gerar_ass(
+    lista: list[dict], est: Legenda, posicao: str = "base", maiusculas: bool | None = None,
+    destacar_palavra: bool | None = None, estilo: str | None = None,
+) -> str:
+    """Monta o texto do .ass (função pura). Sem `estilo`, sai igual ao editor antes dos estilos.
+    Com `estilo`, usa a predefinição; maiusculas e destacar_palavra passados valem por cima dela."""
+    if estilo is not None:
+        return _gerar_ass_estilo(lista, posicao, maiusculas, destacar_palavra, estilo)
+    return _gerar_ass_classico(lista, est, posicao, bool(maiusculas), bool(destacar_palavra))
+
+
+def _gerar_ass_classico(lista: list[dict], est: Legenda, posicao: str, maiusculas: bool, destacar_palavra: bool) -> str:
+    alinhamento, margem_v = _alinhamento(posicao)
+    margem_lado = LADO_LIVRE + FOLGA
+    linha_estilo = (
+        f"Style: NeoGen,{est.fonte},{est.tamanho},{_ass_cor(est.cor_texto)},{_ass_cor(est.cor_destaque)},"
+        f"{_ass_cor(est.cor_contorno)},{_ass_cor(est.cor_contorno, 0x60)},-1,0,0,0,100,100,0,0,1,"
+        f"{est.contorno},0,{alinhamento},{margem_lado},{margem_lado},{margem_v},1"
+    )
+    cab = _cabecalho(linha_estilo)
     eventos = []
     cor_dest = _ass_cor(est.cor_destaque)
     for fr in lista:
@@ -222,6 +241,134 @@ def gerar_ass(
             texto = _escapar(" ".join(palavras))
             eventos.append(f"Dialogue: 0,{_tempo_ass(fr['i'])},{_tempo_ass(fr['f'])},NeoGen,,0,0,0,,{texto}")
     return cab + "\n" + "\n".join(eventos) + "\n"
+
+
+# ------------------------------------------------------------------ estilos (parâmetro estilo)
+
+# Pausa entre duas palavras menor que isso não apaga o destaque: a cor segue na palavra
+# anterior até a próxima começar, para a legenda não piscar por um quadro.
+PAUSA_SEM_DESTAQUE = 0.12
+# Buraco entre duas frases menor que isso é fechado: a frase fica até a seguinte entrar.
+BURACO_MAX = 0.05
+ANIMACOES = {
+    "pop": r"{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}",
+    "fade": r"{\fad(80,0)}",
+    "nenhuma": "",
+}
+
+
+def hex_para_ass(hex_cor: str, opacidade: float = 1.0) -> str:
+    """#RRGGBB -> &HAABBGGRR do ASS. opacidade 1 = opaco (alfa 00), 0 = transparente (alfa FF)."""
+    if not 0.0 <= opacidade <= 1.0:
+        raise ValueError(f"Opacidade fora de 0 a 1: {opacidade}")
+    # round(x, 6) tira o erro do ponto flutuante ((1 - 0.9) * 255 = 25.4999...) e +0.5 arredonda .5 para cima.
+    return _ass_cor(hex_cor, int(round((1.0 - opacidade) * 255, 6) + 0.5))
+
+
+def _cor_tag(hex_cor: str) -> str:
+    """Cor para tag inline (\\1c): &HBBGGRR&."""
+    return f"&H{_ass_cor(hex_cor)[4:]}&"
+
+
+def escapar_texto(texto: str) -> str:
+    """Texto transcrito seguro para o ASS: chaves viram parênteses (senão abrem tag), barra
+    invertida vira barra (senão \\N, \\n e \\h viram comandos) e quebra de linha vira \\N."""
+    return texto.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", "\\N")
+
+
+def limites(est: Legenda, estilo: str | None) -> Legenda:
+    """Limites de agrupamento das frases para o estilo (impacto: no máximo 2 palavras)."""
+    if estilo is None or ESTILOS[estilo].max_palavras is None:
+        return est
+    return replace(est, max_palavras=ESTILOS[estilo].max_palavras)
+
+
+def _linha_estilo(pre: EstiloLegenda, posicao: str, nome: str, texto: str, borda: int, contorno: int,
+                  sombra: int) -> str:
+    alinhamento, margem_v = _alinhamento(posicao)
+    margem_lado = LADO_LIVRE + FOLGA
+    return (
+        f"Style: {nome},{pre.fonte},{pre.tamanho},{texto},{texto},"
+        f"{hex_para_ass(pre.cor_borda, pre.opacidade_borda)},{hex_para_ass(pre.cor_sombra, pre.opacidade_sombra)},"
+        f"{-1 if pre.negrito else 0},0,0,0,100,100,0,0,{borda},{contorno},{sombra},"
+        f"{alinhamento},{margem_lado},{margem_lado},{margem_v},1"
+    )
+
+
+def _linhas_estilo(pre: EstiloLegenda, posicao: str) -> str:
+    texto = hex_para_ass(pre.cor_texto)
+    if pre.borda == "contorno":
+        return _linha_estilo(pre, posicao, "NeoGen", texto, 1, pre.contorno, pre.sombra)
+    # Caixa em duas camadas: a libass desenha uma caixa por trecho de cor, e com o destaque as caixas
+    # semitransparentes se sobrepõem em faixas. Por isso a caixa (BorderStyle 3, cor no OutlineColour,
+    # texto invisível) sai inteira na camada 0, e o texto com o destaque, sem borda, na camada 1.
+    return "\n".join([
+        _linha_estilo(pre, posicao, "NeoGenCaixa", hex_para_ass(pre.cor_texto, 0.0), 3, pre.contorno, 0),
+        _linha_estilo(pre, posicao, "NeoGen", texto, 1, 0, 0),
+    ])
+
+
+def _sem_buracos(lista: list[dict]) -> list[dict]:
+    """Fecha buracos curtos entre frases e impede que uma frase passe por cima da seguinte."""
+    saida = []
+    for k, fr in enumerate(lista):
+        fim = fr["f"]
+        if k + 1 < len(lista):
+            prox = lista[k + 1]["i"]
+            fim = prox if fim > prox or prox - fim <= BURACO_MAX else fim
+        saida.append({**fr, "f": fim})
+    return saida
+
+
+def janelas_de_destaque(fr: dict) -> list[tuple[float, float, int | None]]:
+    """Divide a frase em janelas contíguas (início, fim, índice da palavra destacada ou None).
+    A palavra fica destacada do início ao fim dela; nos silêncios a frase fica sem destaque."""
+    ws, janelas, t = fr["palavras"], [], fr["i"]
+    for k, w in enumerate(ws):
+        ini = min(max(t, w["i"]), fr["f"])
+        if ini > t:
+            janelas.append((t, ini, None))
+        prox = ws[k + 1]["i"] if k + 1 < len(ws) else None
+        fim = prox if prox is not None and prox - w["f"] < PAUSA_SEM_DESTAQUE else w["f"]
+        fim = min(max(fim, ini), fr["f"])
+        janelas.append((ini, fim, k))
+        t = fim
+    if t < fr["f"]:
+        janelas.append((t, fr["f"], None))
+    # Janela que some no arredondamento para centésimos não vira evento (as vizinhas continuam contíguas).
+    return [j for j in janelas if round(j[1] * 100) > round(j[0] * 100)]
+
+
+def _texto_janela(palavras: list[str], ativa: int | None, cor_texto: str, cor_destaque: str) -> str:
+    if ativa is None:
+        return " ".join(palavras)
+    # Volta à cor do texto com \1c, não com \r: o \r desfaria o pop do começo da linha.
+    return " ".join(
+        f"{{\\1c{cor_destaque}}}{p}{{\\1c{cor_texto}}}" if j == ativa else p for j, p in enumerate(palavras)
+    )
+
+
+def _gerar_ass_estilo(lista: list[dict], posicao: str, maiusculas: bool | None,
+                      destacar_palavra: bool | None, estilo: str) -> str:
+    if estilo not in ESTILOS:
+        raise ValueError(f"Estilo desconhecido: {estilo} (use {', '.join(NOMES)})")
+    pre = ESTILOS[estilo]
+    mai = pre.maiusculas if maiusculas is None else maiusculas
+    destacar = (pre.cor_destaque is not None) if destacar_palavra is None else destacar_palavra
+    cor_texto, cor_dest = _cor_tag(pre.cor_texto), _cor_tag(pre.cor_destaque or DESTAQUE_PADRAO)
+    entrada = ANIMACOES[pre.animacao]
+    camada = 1 if pre.borda == "caixa" else 0
+    eventos = []
+    for fr in _sem_buracos(lista):
+        palavras = [escapar_texto(w["p"].upper() if mai else w["p"]) for w in fr["palavras"]]
+        if pre.borda == "caixa":
+            eventos.append(f"Dialogue: 0,{_tempo_ass(fr['i'])},{_tempo_ass(fr['f'])},NeoGenCaixa,,0,0,0,,"
+                           f"{entrada}{' '.join(palavras)}")
+        janelas = janelas_de_destaque(fr) if destacar else [(fr["i"], fr["f"], None)]
+        for n, (ini, fim, ativa) in enumerate(janelas):
+            texto = (entrada if n == 0 else "") + _texto_janela(palavras, ativa, cor_texto, cor_dest)
+            eventos.append(f"Dialogue: {camada},{_tempo_ass(ini)},{_tempo_ass(fim)},NeoGen,,0,0,0,,{texto}")
+    return _cabecalho(_linhas_estilo(pre, posicao)) + "\n" + "\n".join(eventos) + "\n"
 
 
 def gerar_srt(lista: list[dict]) -> str:

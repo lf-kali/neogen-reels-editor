@@ -167,3 +167,188 @@ def test_palavra_sozinha_nao_junta_com_a_seguinte_se_ela_termina_em_ligacao():
     for t in _textos(palavras)[:-1]:
         if len(t.split()) > 1:
             assert t.split()[-1] not in legenda.PALAVRAS_LIGACAO, _textos(palavras)
+
+
+# ------------------------------------------------------------------ estilos (parâmetro estilo)
+
+from pathlib import Path  # noqa: E402
+
+import pytest  # noqa: E402
+
+from editor_reels import estilos_legenda, marca  # noqa: E402
+
+SNAPSHOTS = Path(__file__).parent / "snapshots"
+# Mesma fala usada para gravar os snapshots: tem chaves, artigo, pausa e duas frases.
+FALA_SNAPSHOT = [w("Hoje", 0.5, 0.8), w("eu", 0.85, 0.95), w("troco", 1.0, 1.4), w("a", 1.45, 1.5),
+                 w("tela", 1.55, 1.9), w("{do}", 1.95, 2.2), w("iPhone.", 2.25, 2.8),
+                 w("Chama", 3.6, 3.9), w("a", 3.95, 4.0), w("NeoGen!", 4.05, 4.6)]
+
+
+def _eventos(ass, estilo="NeoGen"):
+    """Eventos de texto (a caixa do estilo caixa fica no estilo NeoGenCaixa, numa camada de baixo)."""
+    return [l for l in ass.splitlines() if l.startswith("Dialogue:") and l.split(",")[3] == estilo]
+
+
+def _cs(tempo):
+    h, m, s = tempo.split(":")
+    return round((int(h) * 3600 + int(m) * 60 + float(s)) * 100)
+
+
+@pytest.mark.parametrize("posicao", ["base", "centro", "topo"])
+@pytest.mark.parametrize("maiusculas", [False, True])
+@pytest.mark.parametrize("destacar", [False, True])
+def test_sem_estilo_sai_igual_ao_editor_antes_dos_estilos(posicao, maiusculas, destacar):
+    est = Legenda()
+    ass = legenda.gerar_ass(legenda.frases(FALA_SNAPSHOT, est), est, posicao, maiusculas, destacar)
+    nome = f"atual-{posicao}-{'mai' if maiusculas else 'min'}-{'dest' if destacar else 'sem'}.ass"
+    assert ass == (SNAPSHOTS / nome).read_text("utf-8")
+
+
+@pytest.mark.parametrize("estilo", estilos_legenda.NOMES)
+def test_snapshot_de_cada_estilo(estilo):
+    est = legenda.limites(Legenda(), estilo)
+    ass = legenda.gerar_ass(legenda.frases(FALA_SNAPSHOT, est), est, estilo=estilo)
+    assert ass == (SNAPSHOTS / f"estilo-{estilo}.ass").read_text("utf-8")
+
+
+def test_hex_para_ass_inverte_cor_e_alfa():
+    assert legenda.hex_para_ass("#FFC800") == "&H0000C8FF"
+    assert legenda.hex_para_ass("#1F4FC8") == "&H00C84F1F"
+    assert legenda.hex_para_ass("#1F4FC8", 0.9) == "&H1AC84F1F"  # 10% transparente = 0x1A
+    assert legenda.hex_para_ass("#000000", 0.0) == "&HFF000000"
+    assert legenda.hex_para_ass("ffc93c", 0.5) == "&H803CC9FF"
+    with pytest.raises(ValueError):
+        legenda.hex_para_ass("#FFC800", 1.2)
+    with pytest.raises(ValueError):
+        legenda.hex_para_ass("amarelo")
+
+
+def test_tempo_ass_arredonda_em_vez_de_truncar():
+    assert legenda._tempo_ass(1.239) == "0:00:01.24"
+    assert legenda._tempo_ass(1.234) == "0:00:01.23"
+    assert legenda._tempo_ass(59.999) == "0:01:00.00"
+    assert legenda._tempo_ass(3725.5) == "1:02:05.50"
+
+
+def test_frases_seguidas_nao_tem_buraco_nem_se_sobrepoem():
+    # Fala corrida: a segunda frase começa 20 ms depois do fim da primeira (o padrão de frases()).
+    est = legenda.limites(Legenda(), "neogen")
+    fr = legenda.frases(_fala("Esse é o primeiro sinal. Depois vem o segundo sinal da bateria."), est)
+    for estilo in estilos_legenda.NOMES:
+        eventos = _eventos(legenda.gerar_ass(fr, est, estilo=estilo))
+        tempos = [(_cs(e.split(",")[1]), _cs(e.split(",")[2])) for e in eventos]
+        for (_, fim), (ini, _) in zip(tempos, tempos[1:]):
+            assert ini >= fim, estilo  # nunca duas linhas ao mesmo tempo
+            assert ini == fim or ini - fim > 5, estilo  # buraco de até 50 ms fecha; pausa de verdade fica
+    # "sinal" -> "da": as frases encostam (20 ms em frases()), então os eventos ficam contíguos.
+    fins = {_cs(e.split(",")[2]) for e in _eventos(legenda.gerar_ass(fr, est, estilo="classico"))}
+    inicios = {_cs(e.split(",")[1]) for e in _eventos(legenda.gerar_ass(fr, est, estilo="classico"))}
+    assert round(fr[2]["i"] * 100) in fins & inicios
+
+
+def test_frase_curta_nao_passa_por_cima_da_seguinte():
+    fr = legenda.frases([w("Pronto.", 0.0, 0.1), w("Agora", 0.15, 0.5), w("vai.", 0.55, 0.9)], Legenda())
+    eventos = _eventos(legenda.gerar_ass(fr, Legenda(), estilo="classico"))
+    tempos = [(_cs(e.split(",")[1]), _cs(e.split(",")[2])) for e in eventos]
+    assert all(a[1] <= b[0] for a, b in zip(tempos, tempos[1:]))
+
+
+def test_escape_de_chaves_barra_e_quebra_de_linha():
+    assert legenda.escapar_texto("{tag}") == "(tag)"
+    assert legenda.escapar_texto("a\\Nb") == "a/Nb"
+    assert legenda.escapar_texto("linha1\nlinha2") == "linha1\\Nlinha2"
+    ass = legenda.gerar_ass([{"i": 0, "f": 1, "palavras": [w("{\\b1}oi", 0, 1)]}], Legenda(), estilo="classico")
+    assert _eventos(ass)[0].endswith(",(/b1)oi")
+
+
+def test_destaque_tres_palavras_gera_tres_eventos_com_uma_so_colorida():
+    fr = [{"i": 0.0, "f": 1.2, "palavras": [w("Troca", 0.0, 0.4), w("de", 0.45, 0.6), w("tela", 0.65, 1.2)]}]
+    eventos = _eventos(legenda.gerar_ass(fr, Legenda(), estilo="neogen"))
+    assert len(eventos) == 3
+    amarelo = legenda._cor_tag(marca.AMARELO_SOL)
+    for k, e in enumerate(eventos):
+        texto = e.split(",", 9)[9]
+        assert texto.count(amarelo) == 1
+        assert re.sub(r"\{[^}]*\}", "", texto) == "Troca de tela"
+        assert ["Troca", "de", "tela"][k] in texto.split(amarelo + "}")[1].split("{")[0]
+    tempos = [(_cs(e.split(",")[1]), _cs(e.split(",")[2])) for e in eventos]
+    assert tempos == [(0, 45), (45, 65), (65, 120)]  # pausas curtas: o destaque passa direto, sem piscar
+
+
+def test_silencio_entre_palavras_fica_sem_destaque():
+    fr = [{"i": 0.0, "f": 1.6, "palavras": [w("Olha", 0.0, 0.4), w("isso", 0.9, 1.3)]}]
+    eventos = _eventos(legenda.gerar_ass(fr, Legenda(), estilo="caixa"))
+    amarelo = legenda._cor_tag(marca.AMARELO_SOL)
+    assert [amarelo in e for e in eventos] == [True, False, True, False]
+    assert [e.split(",")[1] for e in eventos] == ["0:00:00.00", "0:00:00.40", "0:00:00.90", "0:00:01.30"]
+
+
+def test_animacao_so_no_primeiro_evento_da_frase():
+    fr = [{"i": 0.0, "f": 1.2, "palavras": [w("Troca", 0.0, 0.4), w("de", 0.45, 0.6), w("tela", 0.65, 1.2)]}]
+    pop = _eventos(legenda.gerar_ass(fr, Legenda(), estilo="neogen"))
+    assert "\\t(0,90,\\fscx100\\fscy100)" in pop[0] and not any("\\fscx" in e for e in pop[1:])
+    assert all("\\r" not in e for e in pop)  # \r desfaria o pop no meio da linha
+    fade = _eventos(legenda.gerar_ass(fr, Legenda(), estilo="caixa"))
+    assert "\\fad(80,0)" in fade[0] and not any("\\fad" in e for e in fade[1:])
+    classico = _eventos(legenda.gerar_ass(fr, Legenda(), estilo="classico"))
+    assert len(classico) == 1 and "{" not in classico[0]  # sem destaque e sem animação
+
+
+def test_estilo_caixa_usa_borda_3_com_cor_no_outline():
+    ass = legenda.gerar_ass(legenda.frases([w("Oi", 0, 0.5)], Legenda()), Legenda(), estilo="caixa")
+    campos = next(l for l in ass.splitlines() if l.startswith("Style:")).split(",")
+    assert campos[1] == "Inter" and campos[15] == "3"
+    assert campos[5] == legenda.hex_para_ass(marca.AZUL, 0.9)
+
+
+def test_impacto_maiusculas_e_duas_palavras_por_frase():
+    est = legenda.limites(Legenda(), "impacto")
+    fr = legenda.frases(_fala("Bateria estufada é perigo de verdade, então desliga agora."), est)
+    assert all(len(f["palavras"]) <= 2 for f in fr)
+    eventos = _eventos(legenda.gerar_ass(fr, est, estilo="impacto"))
+    assert all(re.sub(r"\{[^}]*\}", "", e.split(",", 9)[9]).isupper() for e in eventos)
+    # maiusculas passado explicitamente vale por cima do estilo
+    eventos = _eventos(legenda.gerar_ass(fr, est, maiusculas=False, estilo="impacto"))
+    assert "Bateria" in eventos[0]
+
+
+def test_parametros_explicitos_valem_por_cima_do_estilo():
+    fr = legenda.frases([w("Chame", 0, 0.4), w("agora", 0.45, 0.9)], Legenda())
+    assert len(_eventos(legenda.gerar_ass(fr, Legenda(), destacar_palavra=False, estilo="neogen"))) == 1
+    com = _eventos(legenda.gerar_ass(fr, Legenda(), destacar_palavra=True, estilo="classico"))
+    assert len(com) == 3 and legenda._cor_tag(estilos_legenda.DESTAQUE_PADRAO) in com[0]
+    topo = legenda.gerar_ass(fr, Legenda(), posicao="topo", estilo="neogen")
+    campos = next(l for l in topo.splitlines() if l.startswith("Style:")).split(",")
+    assert campos[18] == "8" and int(campos[21]) >= 250
+
+
+def test_estilo_desconhecido_da_erro():
+    with pytest.raises(ValueError, match="Estilo desconhecido"):
+        legenda.gerar_ass([], Legenda(), estilo="neon")
+
+
+def test_estilos_respeitam_areas_livres():
+    for estilo in estilos_legenda.NOMES:
+        for posicao, minimo in (("base", 340), ("topo", 250)):
+            ass = legenda.gerar_ass([], Legenda(), posicao=posicao, estilo=estilo)
+            campos = next(l for l in ass.splitlines() if l.startswith("Style:")).split(",")
+            assert int(campos[19]) >= 60 and int(campos[20]) >= 60 and int(campos[21]) >= minimo
+
+
+def test_caixa_sai_inteira_numa_camada_de_baixo():
+    # Uma caixa por frase, do início ao fim dela, sem destaque (senão a libass desenha uma caixa por trecho
+    # de cor e as caixas semitransparentes se sobrepõem em faixas); o texto com destaque vai por cima.
+    est = Legenda()
+    fr = legenda.frases(FALA_SNAPSHOT, est)
+    ass = legenda.gerar_ass(fr, est, estilo="caixa")
+    caixas = _eventos(ass, "NeoGenCaixa")
+    textos = _eventos(ass)
+    assert len(caixas) == len(fr)
+    assert all(c.startswith("Dialogue: 0,") and "\\1c" not in c and "\\fad(80,0)" in c for c in caixas)
+    assert all(t.startswith("Dialogue: 1,") for t in textos)
+    estilos = {l.split(",")[0]: l.split(",") for l in ass.splitlines() if l.startswith("Style:")}
+    caixa, texto = estilos["Style: NeoGenCaixa"], estilos["Style: NeoGen"]
+    assert caixa[3].startswith("&HFF") and caixa[15] == "3" and caixa[16] == "14"  # texto invisível, caixa com respiro
+    assert texto[15] == "1" and texto[16] == "0"  # texto sem borda
+    for campo in (1, 2, 7, 18, 19, 20, 21):  # mesma fonte, tamanho, negrito, alinhamento e margens: ficam alinhados
+        assert caixa[campo] == texto[campo]

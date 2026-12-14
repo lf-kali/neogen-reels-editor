@@ -53,6 +53,18 @@ class Clipe:
         return self.fim - self.inicio
 
 
+def _fatias(clipes: list[Clipe]) -> list[tuple[int, int]]:
+    """(quadros, amostras de áudio a 48 kHz) de cada clipe, contados pelo tempo acumulado.
+    O áudio fica com a duração exata (é a base do tempo das palavras) e o vídeo de cada corte
+    começa no quadro mais próximo do início dele: o desvio nunca passa de meio quadro e não soma."""
+    fatias, t = [], 0.0
+    for c in clipes:
+        q0, a0 = round(t * video.FPS), round(t * 48000)
+        t += c.duracao
+        fatias.append((max(1, round(t * video.FPS) - q0), round(t * 48000) - a0))
+    return fatias
+
+
 def normalizar(palavra: str) -> str:
     p = unicodedata.normalize("NFC", palavra.lower().strip())
     return re.sub(r"[^\wà-ú]+", "", p)
@@ -126,6 +138,22 @@ def planejar(
     return clipes, palavras_saida
 
 
+def falas(palavras: list[dict], pausa: float = 0.45) -> str:
+    """Falas do vídeo montado no formato curto do transcrever: uma linha [início–fim] texto por
+    fala (quebra em pausa maior que `pausa` ou em fim de frase) e embaixo cada palavra@segundo."""
+    grupos: list[list[dict]] = []
+    for w in palavras:
+        ant = grupos[-1][-1] if grupos else None
+        if ant is None or w["i"] - ant["f"] > pausa or re.search(r"[.!?…]$", ant["p"]):
+            grupos.append([])
+        grupos[-1].append(w)
+    linhas = []
+    for g in grupos:
+        linhas.append(f"[{g[0]['i']:.2f}–{g[-1]['f']:.2f}] " + " ".join(w["p"] for w in g))
+        linhas.append("    " + " ".join(f"{w['p']}@{w['i']:.2f}" for w in g))
+    return "\n".join(linhas) if linhas else "(sem fala no vídeo montado)"
+
+
 def _pedacos_sem_silencio(
     tr: Trecho, dentro: list[dict], todas: list[dict], opc: Opcoes
 ) -> list[tuple[float, float]]:
@@ -193,21 +221,29 @@ def montar(clipes: list[Clipe], arquivos: dict[str, Path], destino: Path, enquad
     args: list[str] = []
     filtros: list[str] = []
     rotulos: list[str] = []
-    for k, c in enumerate(clipes):
+    rotulos_a: list[str] = []
+    for k, (c, (n, amostras)) in enumerate(zip(clipes, _fatias(clipes))):
         if c.arquivo not in arquivos:
             raise ValueError(f"Arquivo {c.arquivo} não está em bruto/.")
-        args += ["-ss", f"{c.inicio:.3f}", "-t", f"{c.duracao:.3f}", "-i", str(arquivos[c.arquivo])]
-        filtros.append(video.filtro_9x16(f"{k}:v", f"v{k}", enquadramento))
+        # Cada corte sai com n quadros e o número exato de amostras; vídeo e áudio são juntados
+        # em separado, senão o concat completa o mais curto e o vídeo escorrega em relação às palavras.
+        args += ["-ss", f"{c.inicio:.3f}", "-t", f"{c.duracao + 2 / video.FPS:.3f}", "-i", str(arquivos[c.arquivo])]
+        filtros.append(f"[{k}:v]setpts=PTS-STARTPTS[e{k}]")
+        filtros.append(video.filtro_9x16(f"e{k}", f"q{k}", enquadramento))
+        filtros.append(f"[q{k}]tpad=stop=-1:stop_mode=clone,trim=end_frame={n},setpts=PTS-STARTPTS[v{k}]")
         if infos[c.arquivo].tem_audio:
-            fade_out = max(0.0, c.duracao - 0.012)
+            fade_out = max(0.0, amostras / 48000 - 0.012)
             filtros.append(
-                f"[{k}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,"
+                f"apad,atrim=end_sample={amostras},asetpts=PTS-STARTPTS,"
                 f"afade=t=in:d=0.012,afade=t=out:st={fade_out:.3f}:d=0.012[a{k}]"
             )
         else:
-            filtros.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{c.duracao:.3f}[a{k}]")
-        rotulos.append(f"[v{k}][a{k}]")
-    filtros.append("".join(rotulos) + f"concat=n={len(clipes)}:v=1:a=1[v][a]")
+            filtros.append(f"anullsrc=r=48000:cl=stereo,atrim=end_sample={amostras}[a{k}]")
+        rotulos.append(f"[v{k}]")
+        rotulos_a.append(f"[a{k}]")
+    filtros.append("".join(rotulos) + f"concat=n={len(clipes)}:v=1:a=0[v]")
+    filtros.append("".join(rotulos_a) + f"concat=n={len(clipes)}:v=0:a=1[a]")
     video.rodar([
         *args,
         "-filter_complex", ";".join(filtros),
