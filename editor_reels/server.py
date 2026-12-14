@@ -151,7 +151,10 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         """Limpa o ruído da voz e nivela o volume para Reels (-14 LUFS). Com clima, põe uma
         trilha da pasta Trilhas/<clima> do Drive (sorteada, ou a de nome musica), que abaixa
         sozinha quando alguém fala. volume_trilha_db é o volume da trilha (padrão -18 dB).
-        so_voz=True faz o exportar gravar também 01-so-voz.mp4, sem trilha. Sem prévia."""
+        so_voz=True faz o exportar gravar também 01-so-voz.mp4, sem trilha. Sem prévia.
+        Se a voz estiver abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o
+        volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado vem
+        com volume_voz_antes_lufs nulo."""
         pasta = abrir(pasta_id)
         trilhas = abrir_trilhas if cfg.trilhas_pasta_id else None
         return await iniciar_e_esperar(

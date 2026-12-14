@@ -38,8 +38,8 @@ Ferramentas no ar (fases 1 e 2), na ordem do fluxo:
 1. `transcrever`: faster-whisper (modelo small embutido na imagem, CPU int8), pt-BR, tempo de cada palavra, grava `_editor/transcricao.json`. Não refaz takes que não mudaram.
 2. `cortar`: recebe os trechos (arquivo, início, fim), monta em 9:16 (1080x1920, 30 fps), tira silêncios maiores que `silencio_min` e vícios de fala soltos. Folga de `respiro_inicio` 0,08 s e `respiro_fim` 0,25 s (o Whisper marca o fim da palavra cedo, e sem essa folga a última sílaba é cortada).
 3. `aplicar_cor`: correção automática por take (exposição até ±20% em direção à mediana dos takes, balanço de branco suave até ±8%) e LUT neutro `editor_reels/luts/neutro-neogen.cube` (gerado por `scripts/gerar_lut_neutro.py`; outro LUT pela env `COR_LUT`). `intensidade_lut` de 0 a 1. Grava `previa-cor-vN.mp4`.
-4. `tratar_audio`: limpeza de ruído (`highpass` 80 Hz + `afftdn`), volume em -14 LUFS (loudnorm em duas passadas, pico -1,5 dBTP), trilha da pasta Trilhas do Drive (`TRILHAS_PASTA_ID`) com ducking na fala. `clima` escolhe a subpasta (animada/tranquila/tensa), `musica` escolhe a faixa pelo nome; sem `musica`, sorteia. `volume_trilha_db` padrão -18. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. `abrir_trilhas` mostra a pasta Trilhas.
-5. `legendar`: frases curtas sincronizadas, queimadas com libass nas áreas livres do 9:16, fonte Inter. Não termina frase em palavra de ligação nem deixa palavra sozinha. `correcoes` troca palavras mal transcritas sem refazer os cortes (ex.: "Rios" → "Reels").
+4. `tratar_audio`: limpeza de ruído (`highpass` 80 Hz + `afftdn`), volume em -14 LUFS (loudnorm em duas passadas, pico -1,5 dBTP), trilha da pasta Trilhas do Drive (`TRILHAS_PASTA_ID`) com ducking na fala. `clima` escolhe a subpasta (animada/tranquila/tensa), `musica` escolhe a faixa pelo nome; sem `musica`, sorteia. `volume_trilha_db` padrão -18. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. Abaixo de -70 LUFS (vídeo mudo ou quase) a voz só passa pela limpeza, sem nivelar o volume. `abrir_trilhas` mostra a pasta Trilhas.
+5. `legendar`: frases curtas sincronizadas, queimadas com libass nas áreas livres do 9:16, fonte Inter. Quebra de preferência logo depois da pontuação; a palavra que abre a frase seguinte vai com ela. Não termina frase em palavra de ligação nem deixa palavra sozinha. `correcoes` troca palavras mal transcritas sem refazer os cortes (ex.: "Rios" → "Reels").
 6. `exportar`: H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB; com `limpar=True` manda prévias e intermediários para a lixeira.
 7. `status`: trabalhos rodam em segundo plano (`na_fila`, `rodando`, `concluido`, `erro`).
 
@@ -50,7 +50,7 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e de
 ## Fases
 
 - Fase 1 (concluída em 13/12/2026, revisão `editor-reels-00003-dvz`): transcrever, cortar, legendar, exportar. Primeiro teste completo na pasta `2026-12-13-reels-teste`.
-- Fase 2 (concluída em 13/12/2026, revisão atual `editor-reels-00007-s7t`, versão 0.2.0): cor (correção automática de exposição e balanço de branco + LUT fixo, neutro e discreto, com cor fiel, porque o cliente precisa ver a peça e o defeito como são), áudio (ruído, volume padrão, trilha da pasta "Trilhas" do Drive com subpastas animada/tranquila/tensa, ducking na fala, opção só com a voz para quando o Kali postar com um áudio em alta pelo app). Ordem: cortar → cor → áudio → legendar → exportar. Junto vieram as correções dos débitos da fase 1 (legenda, cortes e login).
+- Fase 2 (concluída em 13/12/2026, versão 0.2.0; revisão atual `editor-reels-00008-7wk`, com o ajuste de quebra da legenda): cor (correção automática de exposição e balanço de branco + LUT fixo, neutro e discreto, com cor fiel, porque o cliente precisa ver a peça e o defeito como são), áudio (ruído, volume padrão, trilha da pasta "Trilhas" do Drive com subpastas animada/tranquila/tensa, ducking na fala, opção só com a voz para quando o Kali postar com um áudio em alta pelo app). Ordem: cortar → cor → áudio → legendar → exportar. Junto vieram as correções dos débitos da fase 1 (legenda, cortes e login).
 - Fase 3 (extras): zoom de ênfase, imagem por cima (B-roll), logo e textos animados do gancho e do CTA, capa a partir do melhor frame.
 
 ## Decisões técnicas que não mudam sem o Kali
@@ -68,6 +68,5 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e de
 
 ## Débitos conhecidos
 
-- Legenda: uma palavra de ligação sozinha antes de uma pausa maior que 0,45 s ainda pode fechar a frase anterior (caso raro, baixa prioridade).
-- Áudio: abaixo de -70 LUFS a voz é tratada como muda e o loudnorm não é aplicado; esse limite não está documentado no README.
+- Legenda (casos raros, baixa prioridade): texto que termina numa palavra de ligação sozinha depois de pausa, com a linha anterior também terminando em ligação, sai "numa dos" | "as"; uma palavra que abre frase fica sozinha quando a frase seguinte já tem 5 palavras ("Pronto." | "E" | "agora vamos trocar a tela."); frase de uma palavra com menos de 0,3 s pode encostar no início da seguinte.
 - Publicar o app OAuth em produção para o refresh token do Drive não vencer.

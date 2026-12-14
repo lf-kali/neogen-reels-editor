@@ -104,3 +104,66 @@ def test_palavra_de_ligacao_levada_nao_estoura_o_limite():
     est = Legenda()
     for f in legenda.frases(_fala("pra a pra que desconfortavelmente sim"), est):
         assert len(" ".join(x["p"] for x in f["palavras"])) <= est.max_caracteres
+
+
+# Montagem real de 13/12/2026 (pasta 1xLWYfX-Jeh0BVnr20k9BAeuJQejQkPUQ, _editor/montagem.json),
+# com a correção "Rios" → "Reels" usada no legendar.
+MONTAGEM_13_12 = [
+    ("Esse", 0.08, 0.7), ("é", 0.7, 0.8), ("um", 0.8, 0.86), ("teste", 0.86, 1.28), ("para", 1.28, 1.86),
+    ("o", 1.86, 2.04), ("editor", 2.04, 2.04), ("de", 2.04, 2.28), ("reels", 2.28, 2.54), ("da", 2.54, 2.66),
+    ("NeoGen.", 2.66, 3.08), ("Eu", 3.41, 3.63), ("vou", 3.63, 3.73), ("fazer", 3.73, 4.01), ("esse", 4.01, 4.25),
+    ("take", 4.25, 4.61), ("e", 4.61, 5.03), ("mais", 5.03, 5.19), ("um.", 5.19, 5.39), ("Segundo", 5.72, 6.42),
+    ("take", 6.42, 6.82), ("do", 6.82, 7.94), ("vídeo", 7.94, 8.1), ("experimental", 8.1, 8.64), ("de", 8.64, 9.06),
+    ("Rios", 9.06, 9.28), ("da", 9.28, 9.4), ("NeoGen,", 9.4, 9.8), ("vamos", 10.13, 10.29), ("ver", 10.29, 10.63),
+    ("o", 10.63, 11.11), ("que", 11.11, 11.21), ("o", 11.21, 11.79), ("conector", 11.79, 12.17),
+    ("está", 12.17, 12.37), ("realmente", 12.37, 12.69), ("conseguindo", 12.69, 13.07), ("fazer.", 13.07, 13.29),
+]
+
+
+def test_caso_real_13_12_quebra_depois_da_virgula_e_mantem_as_outras_linhas():
+    palavras = legenda.aplicar_correcoes([w(*x) for x in MONTAGEM_13_12], [{"de": "Rios", "para": "Reels"}])
+    assert _textos(palavras) == [
+        "Esse é um teste", "para o editor de reels", "da NeoGen.", "Eu vou fazer esse take", "e mais um.",
+        "Segundo take", "do vídeo experimental",
+        "de Reels da NeoGen,", "vamos ver",  # antes: "de Reels da NeoGen, vamos" / "ver o que o conector"
+        "o que o conector", "está realmente", "conseguindo fazer.",
+    ]
+
+
+def _com_pausas(itens):
+    """Palavras de 0,3 s coladas; um número no meio é uma pausa em segundos."""
+    t, saida = 0.0, []
+    for x in itens:
+        if isinstance(x, float):
+            t += x
+            continue
+        saida.append(w(x, round(t, 2), round(t + 0.3, 2)))
+        t += 0.3
+    return saida
+
+
+def test_palavra_depois_da_virgula_nao_fica_no_fim_da_linha_antes_de_pausa_longa():
+    palavras = _com_pausas(["Teste", "da", "NeoGen,", "vamos", 0.6, "ver", "o", "conector."])
+    assert _textos(palavras) == ["Teste da NeoGen,", "vamos ver o conector."]
+
+
+def test_palavra_de_ligacao_entre_pausas_longas_vai_para_a_frase_seguinte():
+    palavras = _com_pausas(["Vou", "trocar", "a", "tela", 0.6, "e", 0.6, "depois", "testar."])
+    assert _textos(palavras) == ["Vou trocar a tela", "e depois testar."]
+
+
+def test_palavra_de_ligacao_sozinha_nao_puxa_a_anterior_para_terminar_nela():
+    est = Legenda(max_caracteres=14, max_palavras=3, max_duracao=1.5)
+    palavras = [w("ver", 0, 0.6), w("take", 0.6, 1.2), w("e", 1.2, 1.8), w("vamos", 2.6, 2.9),
+                w("take", 2.9, 3.2), w("de", 3.2, 3.5), w("novo.", 3.5, 3.8)]
+    # Antes saía "take e": a palavra sozinha puxava a última da frase anterior e a frase terminava em "e".
+    # Aqui o "e" não cabe em nenhuma vizinha (passaria de 1,5 s), então fica sozinho.
+    assert _textos(palavras, est) == ["ver take", "e", "vamos take", "de novo."]
+
+
+def test_palavra_sozinha_nao_junta_com_a_seguinte_se_ela_termina_em_ligacao():
+    palavras = [w("conector", 0, 1.0), w("tela;", 1.05, 1.65), w("NeoGen?", 1.65, 1.75),
+                w("pela", 1.75, 2.75), w("vídeo", 3.25, 4.25)]
+    for t in _textos(palavras)[:-1]:
+        if len(t.split()) > 1:
+            assert t.split()[-1] not in legenda.PALAVRAS_LIGACAO, _textos(palavras)

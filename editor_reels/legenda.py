@@ -55,6 +55,10 @@ def _ligacao(w: dict) -> bool:
     return re.sub(r"[^\wà-ú]", "", w["p"].lower()) in PALAVRAS_LIGACAO
 
 
+def _pontuada(w: dict) -> bool:
+    return bool(re.search(r"[.,!?…:;]$", w["p"]))
+
+
 def _fim_de_frase(w: dict) -> bool:
     return bool(re.search(r"[.!?…]$", w["p"]))
 
@@ -67,17 +71,35 @@ def _cabe(grupo: list[dict], est: Legenda) -> bool:
     )
 
 
+def _depois_da_pontuacao(atual: list[dict], levar: list[dict], w: dict, est: Legenda, por_tamanho: bool) -> list[dict]:
+    """Leva para a frase nova o que vem depois da última pontuação de `atual` (que perde essas palavras).
+    Na quebra por tamanho leva tudo o que couber; nas outras, só a palavra que ficaria sozinha no fim."""
+    j = max((k for k, x in enumerate(atual[:-1]) if _pontuada(x)), default=None)
+    if j is None or j < 1:  # sem pontuação, ou ela é a primeira palavra (a linha ficaria com uma só)
+        return levar
+    resto = atual[j + 1:]
+    if _pontuada(resto[-1]):  # o resto fecha a frase atual ("tela; NeoGen?"), não abre a seguinte
+        return levar
+    if (not por_tamanho and len(resto) > 1) or not _cabe(resto + levar + [w], est):
+        return levar
+    del atual[j + 1:]
+    return resto + levar
+
+
 def _agrupar(palavras: list[dict], est: Legenda) -> list[list[dict]]:
-    """Quebra em pontuação, pausa ou tamanho. Palavra de ligação no fim passa para a frase seguinte."""
+    """Quebra em pontuação, pausa ou tamanho. Palavra de ligação no fim passa para a frase seguinte;
+    na quebra por tamanho, prefere quebrar logo depois da vírgula ou do ponto."""
     grupos: list[list[dict]] = []
     atual: list[dict] = []
     for w in palavras:
         if atual:
             pausa = w["i"] - atual[-1]["f"]
-            if not _cabe(atual + [w], est) or pausa > 0.45 or _fim_de_frase(atual[-1]):
+            por_tamanho = not _cabe(atual + [w], est)
+            if por_tamanho or pausa > 0.45 or _fim_de_frase(atual[-1]):
                 levar = []
                 while len(atual) > 1 and _ligacao(atual[-1]):
                     levar.insert(0, atual.pop())
+                levar = _depois_da_pontuacao(atual, levar, w, est, por_tamanho)
                 while levar and not _cabe(levar + [w], est):  # o que não cabe na frase nova fica
                     atual.append(levar.pop(0))
                 grupos.append(atual)
@@ -89,23 +111,28 @@ def _agrupar(palavras: list[dict], est: Legenda) -> list[list[dict]]:
 
 
 def _sem_palavra_sozinha(grupos: list[list[dict]], est: Legenda) -> list[list[dict]]:
-    """Junta a palavra sozinha à frase vizinha se couber; senão pega a última da frase anterior."""
+    """Junta a palavra sozinha à frase vizinha se couber; senão pega a última da frase anterior.
+    Não junta de volta palavra de ligação nem palavra que vem depois de pontuação: elas abrem a frase seguinte."""
     grupos = [list(g) for g in grupos]
-    k = 0
+    k, voltas, limite = 0, 0, sum(len(g) for g in grupos)
     while k < len(grupos):
         g = grupos[k]
         ant = grupos[k - 1] if k > 0 else None
         prox = grupos[k + 1] if k + 1 < len(grupos) else None
         if len(g) == 1:
-            if ant and not _fim_de_frase(ant[-1]) and _cabe(ant + g, est):
+            if ant and not _pontuada(ant[-1]) and not _ligacao(g[0]) and _cabe(ant + g, est):
                 grupos[k - 1:k + 1] = [ant + g]
                 continue
             if prox and not _fim_de_frase(g[0]) and _cabe(g + prox, est):
                 grupos[k:k + 2] = [g + prox]
                 continue
-            if (ant and len(ant) > 2 and not _fim_de_frase(ant[-1]) and not _ligacao(ant[-2])
-                    and _cabe([ant[-1]] + g, est)):
+            if (ant and len(ant) >= 2 and not _pontuada(ant[-1]) and not _ligacao(ant[-2]) and not _ligacao(g[0])
+                    and _cabe([ant[-1]] + g, est) and voltas < limite):
                 grupos[k - 1:k + 1] = [ant[:-1], [ant[-1]] + g]
+                voltas += 1
+                if len(ant) == 2:  # a anterior ficou com uma palavra só: resolve ela antes de seguir
+                    k -= 1
+                    continue
         k += 1
     return grupos
 
