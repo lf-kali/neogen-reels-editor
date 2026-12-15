@@ -25,9 +25,25 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from . import __version__, auth, cortes, pastas, pipeline
-from .config import Config, carregar
+from .config import CLIMAS, Config, carregar
 from .trabalhos import Gerente
 from .transcricao import Transcritor
+
+# O enum de clima no schema do MCP e a descrição de tratar_audio saem de config.CLIMAS.
+Clima = Literal[tuple(CLIMAS)]
+
+DESCRICAO_TRATAR_AUDIO = (
+    "Limpa o ruído da voz e nivela o volume para Reels (-14 LUFS). Com clima, põe uma\n"
+    "trilha da pasta Trilhas/<clima> do Drive (sorteada, ou a de nome musica), que abaixa\n"
+    "sozinha quando alguém fala. Climas:\n"
+    + "".join(f"- {nome}: {uso}\n" for nome, uso in CLIMAS.items())
+    + "Se a subpasta do clima não existir ou estiver vazia, segue só com a voz e avisa no resultado.\n"
+    "volume_trilha_db é o volume da trilha (padrão -18 dB).\n"
+    "so_voz=True faz o exportar gravar também 01-so-voz.mp4, sem trilha. Sem prévia.\n"
+    "Se a voz estiver abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o\n"
+    "volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado vem\n"
+    "com volume_voz_antes_lufs nulo."
+)
 
 log = logging.getLogger("editor_reels")
 
@@ -207,22 +223,15 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
             "aplicar_cor", pasta_id,
             lambda pasta, prog: pipeline.aplicar_cor(cfg, pasta, prog, intensidade_lut), esperar_segundos)
 
-    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    @mcp.tool(description=DESCRICAO_TRATAR_AUDIO, annotations={"readOnlyHint": False, "openWorldHint": True})
     async def tratar_audio(
         pasta_id: str,
-        clima: Literal["animada", "tranquila", "tensa"] | None = None,
+        clima: Clima | None = None,
         musica: str | None = None,
         volume_trilha_db: Annotated[float, Field(ge=-40, le=0)] = -18,
         so_voz: bool = False,
         esperar_segundos: float = 50,
     ) -> dict:
-        """Limpa o ruído da voz e nivela o volume para Reels (-14 LUFS). Com clima, põe uma
-        trilha da pasta Trilhas/<clima> do Drive (sorteada, ou a de nome musica), que abaixa
-        sozinha quando alguém fala. volume_trilha_db é o volume da trilha (padrão -18 dB).
-        so_voz=True faz o exportar gravar também 01-so-voz.mp4, sem trilha. Sem prévia.
-        Se a voz estiver abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o
-        volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado vem
-        com volume_voz_antes_lufs nulo."""
         trilhas = abrir_trilhas if cfg.trilhas_pasta_id else None
         return await iniciar_e_esperar(
             "tratar_audio", pasta_id,

@@ -17,7 +17,7 @@ Cor e áudio são opcionais: sem eles o fluxo é o da fase 1 (cortar → legenda
 | `transcrever(pasta_id)` | Transcreve os takes de `bruto/` com faster-whisper (pt-BR, tempo de cada palavra). Guarda em `_editor/transcricao.json` e não refaz take que não mudou. |
 | `cortar(pasta_id, trechos)` | Monta os trechos (arquivo, início, fim) na ordem, em 9:16 1080x1920. Tira pausas e vícios de fala ("é", "tipo", "né", "ãh") dentro dos trechos. Grava `previa-cortes-vN.mp4` (N sobe a cada corte; a anterior vai para a lixeira). `respiro_fim` (padrão 0.25 s) é a folga depois da última palavra de cada pedaço. Devolve `falas_montadas`: as falas no tempo do vídeo montado, no formato do `transcrever` (`[início–fim] texto` e embaixo `palavra@segundo`), também gravadas no campo `falas` de `_editor/montagem.json`. |
 | `aplicar_cor(pasta_id)` | Iguala os takes (exposição puxada para a mediana dos takes, no máximo ±20%; balanço de branco gray-world pela metade, no máximo ±8% por canal) e aplica o LUT neutro. `intensidade_lut` vai de 0 (só a correção) a 1. Grava `_editor/cor.mp4` e `previa-cor-vN.mp4` (720x1280). |
-| `tratar_audio(pasta_id)` | Corta grave abaixo de 80 Hz, reduz ruído leve (`afftdn`) e nivela a voz em -14 LUFS e pico de -1.5 dBTP (`loudnorm` em duas passadas). Com `clima` (animada, tranquila, tensa), põe uma trilha de `Trilhas/<clima>`: sorteada, ou a de nome `musica`. A trilha abaixa sozinha quando alguém fala (`sidechaincompress`) e volta entre as falas; `volume_trilha_db` (padrão -18) é o volume dela. Sem a pasta ou sem música, segue só com a voz e avisa. Se a voz medir abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado traz `volume_voz_antes_lufs: null`. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. |
+| `tratar_audio(pasta_id)` | Corta grave abaixo de 80 Hz, reduz ruído leve (`afftdn`) e nivela a voz em -14 LUFS e pico de -1.5 dBTP (`loudnorm` em duas passadas). Com `clima` (um dos 7 moods da seção Pasta Trilhas), põe uma trilha de `Trilhas/<clima>`: sorteada, ou a de nome `musica`. A trilha abaixa sozinha quando alguém fala (`sidechaincompress`) e volta entre as falas; `volume_trilha_db` (padrão -18) é o volume dela. Sem a pasta ou sem música, segue só com a voz e avisa. Se a voz medir abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado traz `volume_voz_antes_lufs: null`. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. |
 | `legendar(pasta_id)` | Legenda em frases curtas sincronizadas (sem terminar frase em artigo ou preposição e sem palavra sozinha), queimada no vídeo dentro das áreas livres (250 px topo, 340 px base, 60 px lados). `correcoes` troca palavra mal transcrita sem recortar. `estilo` escolhe uma predefinição (veja "Estilos de legenda"); sem `estilo`, sai a legenda simples de antes. Grava `previa-legenda-vN.mp4`. |
 | `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels a partir da etapa mais recente (legenda, áudio, cor ou montagem) e manda prévias e intermediários para a lixeira. Se `tratar_audio` rodou com `so_voz`, grava também `01-so-voz.mp4`: o mesmo vídeo, legenda incluída, só com a voz, para postar com um áudio em alta do app. |
 | `status(trabalho_id)` | Acompanha um trabalho. Toda ferramenta pesada espera até `esperar_segundos` e, se não terminar, devolve o id. |
@@ -53,7 +53,19 @@ O LUT padrão é `editor_reels/luts/neutro-neogen.cube` (33³): só uma curva S 
 
 ## Pasta Trilhas
 
-`TRILHAS_PASTA_ID` é o id da pasta "Trilhas" no Drive, com uma subpasta por clima: `animada`, `tranquila`, `tensa` (maiúscula na primeira letra também vale). Formatos aceitos: mp3, m4a, aac, wav, ogg, flac, opus. Música mais curta que o vídeo repete; no fim, fade de 1.5 s. O `scripts/deploy.sh` já põe o id da pasta da NeoGen.
+`TRILHAS_PASTA_ID` é o id da pasta "Trilhas" no Drive, com uma subpasta por clima (mood). Os nomes são estes, minúsculos e sem acento (maiúscula na primeira letra também vale):
+
+| clima | quando usar |
+|---|---|
+| `animada` | ritmo alto, energia |
+| `tranquila` | calma, fundo leve |
+| `tensa` | suspense, "será que salva?" |
+| `divertida` | humor, leve e brincalhona |
+| `urbana` | rua, corre, motoboy, hip-hop/trap leve |
+| `tecnologica` | eletrônica, bancada, peças e tela |
+| `inspiradora` | virada, antes e depois, fechamento positivo |
+
+A lista fica em `CLIMAS`, em `editor_reels/config.py`: o enum do parâmetro, a validação e a descrição da ferramenta saem dela, então um mood novo é uma linha lá. Subpastas fora da lista, como `efeitos` (efeitos sonoros curtos), nunca são usadas como trilha. Se a subpasta de um clima válido não existir ou estiver vazia, o áudio segue só com a voz e o resultado avisa. Formatos aceitos: mp3, m4a, aac, wav, ogg, flac, opus. Música mais curta que o vídeo repete; no fim, fade de 1.5 s. O `scripts/deploy.sh` já põe o id da pasta da NeoGen.
 
 ## Estilos de legenda
 

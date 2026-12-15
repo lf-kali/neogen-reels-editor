@@ -12,6 +12,19 @@ from pathlib import Path
 
 from . import marca
 
+# Moods de trilha: cada um é uma subpasta de mesmo nome na pasta Trilhas do Drive. Lista única:
+# o enum do parâmetro clima no MCP, a validação, as mensagens de erro e a descrição de tratar_audio
+# saem daqui. Mood novo = uma linha aqui. Subpastas fora da lista (ex.: efeitos) nunca são usadas.
+CLIMAS: dict[str, str] = {
+    "animada": "ritmo alto, energia",
+    "tranquila": "calma, fundo leve",
+    "tensa": 'suspense, "será que salva?"',
+    "divertida": "humor, leve e brincalhona",
+    "urbana": "rua, corre, motoboy, hip-hop/trap leve",
+    "tecnologica": "eletrônica, bancada, peças e tela",
+    "inspiradora": "virada, antes e depois, fechamento positivo",
+}
+
 
 def _env(nome: str, padrao: str = "") -> str:
     return os.environ.get(nome, padrao).strip()
@@ -64,7 +77,7 @@ class Config:
     drive_refresh_token: str = ""
     conta_servico_json: str = ""
     pasta_local_raiz: Path = Path("./pastas-locais")
-    # Pasta "Trilhas" do Drive, com uma subpasta por clima (animada, tranquila, tensa).
+    # Pasta "Trilhas" do Drive, com uma subpasta por clima (os nomes de CLIMAS).
     trilhas_pasta_id: str = ""
 
     # Processamento
