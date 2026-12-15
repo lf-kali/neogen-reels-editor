@@ -54,6 +54,15 @@ def test_fluxo_completo_da_sessao_2(cortado):
     ass = (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
     assert ",Gancho," in ass and ",CTA," in ass
 
+    # Margem alta: a legenda sobe, e no tempo do CTA volta para a margem padrão.
+    r = pipeline.legendar(cfg, pasta, lambda _: None, estilo="neogen", cta=textos.Cta("Chama a NeoGen"),
+                          logo=True, margem_inferior=1000)
+    ass = (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
+    assert ",2,105,105,1000,1" in ass and "Style: NeoGenBase," in ass and ",2,105,105,712,1" in ass
+    assert _estado(dir_pasta)["etapas"]["legenda"]["margem_inferior"] == 1000
+    with pytest.raises(ValueError, match="posicao='base'"):
+        pipeline.legendar(cfg, pasta, lambda _: None, posicao="centro", margem_inferior=1000)
+
     r = pipeline.fazer_capa(cfg, pasta, lambda _: None, titulo="Bateria no fim", destaque="fim")
     assert len(r["candidatos"]) == 4 and r["folha_de_contato"].endswith("previa-capa-candidatos-v1.jpg")
     assert r["momento"] == max(r["candidatos"], key=lambda c: c["nitidez"])["segundo"]

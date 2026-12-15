@@ -367,7 +367,8 @@ def tratar_audio(cfg: Config, pasta: Pasta, progresso: Progresso, abrir_trilhas:
 def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[dict] | None = None,
              posicao: str = "base", maiusculas: bool | None = None, destacar_palavra: bool | None = None,
              estilo: str | None = None, gancho: textos.Gancho | None = None, cta: textos.Cta | None = None,
-             logo: bool = False) -> dict:
+             logo: bool = False, margem_inferior: int | None = None) -> dict:
+    legenda.validar_margem(posicao, margem_inferior)
     estado = _estado(pasta)
     origem_etapa = fases.ultima(estado, ate="legenda")
     montagem = pasta.ler_json(ARQ_MONTAGEM)
@@ -387,9 +388,10 @@ def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[di
         if logo and "cta" not in jan:
             raise ValueError("A logo entra junto com o CTA: mande cta com logo=True.")
         arq_logo = textos.arquivo_logo(cfg.pasta_marca) if logo else None
-        texto_ass = legenda.gerar_ass(lista, cfg.legenda, posicao, maiusculas, destacar_palavra, estilo)
+        texto_ass = legenda.gerar_ass(lista, cfg.legenda, posicao, maiusculas, destacar_palavra, estilo,
+                                      margem_inferior)
         ass = tmp / "legenda.ass"
-        ass.write_text(textos.mesclar(texto_ass, posicao, gancho, cta, duracao), "utf-8")
+        ass.write_text(textos.mesclar(texto_ass, posicao, gancho, cta, duracao, margem_inferior), "utf-8")
         srt = tmp / "legenda.srt"
         srt.write_text(legenda.gerar_srt(lista), "utf-8")
         progresso(f"queimando {len(lista)} frases de legenda")
@@ -410,7 +412,7 @@ def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[di
     _registrar(pasta, estado, "legenda", {
         "arquivo": "legendado.mp4", "frases": len(lista), "correcoes": correcoes or [], "estilo": estilo,
         "gancho": gancho.__dict__ if gancho else None, "cta": cta.__dict__ if cta else None, "logo": logo,
-        "em": time.time()})
+        "margem_inferior": margem_inferior, "em": time.time()})
     textos_no_video = {nome: {"inicio": round(a, 2), "fim": round(b, 2)} for nome, (a, b) in jan.items()}
     return {
         "previa": link,

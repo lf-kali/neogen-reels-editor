@@ -135,3 +135,53 @@ def test_queimar_com_logo_na_mesma_passada(tmp_path):
 
     assert faixa_logo(1.0).max() < 80  # antes do CTA: sem logo
     assert (faixa_logo(3.5).min(axis=2) > 230).sum() > 2000  # depois do fade: logo branca na tela
+
+
+# ------------------------------------------------------------------ margem_inferior (0.3.3)
+
+
+def _ass_margem(margem, gancho=None, cta=None, estilo="neogen", duracao=10.0):
+    base = legenda.gerar_ass(FRASES, Legenda(), "base", estilo=estilo, margem_inferior=margem)
+    return textos.mesclar(base, "base", gancho, cta, duracao, margem)
+
+
+def _margens(ass):
+    """MarginV de cada estilo do .ass."""
+    return {l[7:].split(",")[0]: int(l[7:].split(",")[21]) for l in ass.splitlines() if l.startswith("Style: ")}
+
+
+def _estilos_por_inicio(ass):
+    return {d.split(",")[1]: d.split(",")[3] for d in _dialogos(ass) if d.split(",")[3].startswith("NeoGen")}
+
+
+def test_margem_alta_sem_cta_vale_no_video_todo():
+    ass = _ass_margem(1100)
+    assert _margens(ass) == {"NeoGen": 1100}
+    assert set(_estilos_por_inicio(ass).values()) == {"NeoGen"}
+
+
+@pytest.mark.parametrize("estilo", ["neogen", "caixa", None])
+def test_margem_alta_volta_para_a_padrao_no_tempo_do_cta_e_do_gancho(estilo):
+    ass = _ass_margem(1100, gancho=Gancho("Olha", duracao=1.5), cta=Cta("Chama", inicio=6.5), estilo=estilo)
+    margens = _margens(ass)
+    assert margens["NeoGen"] == 1100 and margens["NeoGenBase"] == legenda.MARGEM_BASE
+    if estilo == "caixa":
+        assert margens["NeoGenCaixa"] == 1100 and margens["NeoGenCaixaBase"] == legenda.MARGEM_BASE
+    por_inicio = _estilos_por_inicio(ass)
+    assert por_inicio["0:00:00.20"].endswith("Base")  # no tempo do gancho
+    assert por_inicio["0:00:02.00"] in ("NeoGen", "NeoGenCaixa")  # entre gancho e CTA: na margem pedida
+    assert por_inicio["0:00:07.00"].endswith("Base")  # no tempo do CTA
+
+
+def test_margem_alta_so_com_cta_move_so_o_fim():
+    ass = _ass_margem(900, cta=Cta("Chama", inicio=6.5))
+    por_inicio = _estilos_por_inicio(ass)
+    assert por_inicio["0:00:00.20"] == "NeoGen" and por_inicio["0:00:02.00"] == "NeoGen"
+    assert por_inicio["0:00:07.00"] == "NeoGenBase"
+
+
+@pytest.mark.parametrize("margem", [180, 500, 712])
+def test_margem_baixa_ou_padrao_nao_move_nada(margem):
+    ass = _ass_margem(margem, gancho=Gancho("Olha", duracao=1.5), cta=Cta("Chama", inicio=6.5))
+    assert _margens(ass)["NeoGen"] == margem and "NeoGenBase" not in _margens(ass)
+    assert set(_estilos_por_inicio(ass).values()) == {"NeoGen"}

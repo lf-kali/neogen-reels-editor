@@ -17,6 +17,10 @@ from .estilos_legenda import DESTAQUE_PADRAO, ESTILOS, NOMES, EstiloLegenda
 
 TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE = 269, 672, 65  # Meta, em 1080x1920 (antes 250, 340, 60)
 FOLGA = 40  # distância extra da área livre
+MARGEM_BASE = BASE_LIVRE + FOLGA  # MarginV padrão da posição base (a legenda termina em y=1208)
+# Limites do margem_inferior do legendar. Abaixo de MARGEM_BASE a legenda entra na faixa dos
+# botões do Instagram (de propósito, decisão do Kali); 1300 põe o fim da legenda em y=620.
+MARGEM_INFERIOR_MIN, MARGEM_INFERIOR_MAX = 180, 1300
 # Artigos, preposições, contrações e conjunções: a frase não termina nelas.
 PALAVRAS_LIGACAO = {
     "a", "o", "as", "os", "um", "uma", "uns", "umas",
@@ -176,13 +180,24 @@ def _escapar(texto: str) -> str:
     return texto.replace("\\", "\\\\").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def _alinhamento(posicao: str) -> tuple[int, int]:
-    """Alinhamento ASS (teclado numérico) e MarginV, respeitando as áreas livres do 9:16."""
+def validar_margem(posicao: str, margem_inferior: int | None) -> None:
+    if margem_inferior is None:
+        return
+    if posicao != "base":
+        raise ValueError(f"margem_inferior só vale com posicao='base' (veio posicao='{posicao}').")
+    if not MARGEM_INFERIOR_MIN <= margem_inferior <= MARGEM_INFERIOR_MAX:
+        raise ValueError(f"margem_inferior vai de {MARGEM_INFERIOR_MIN} a {MARGEM_INFERIOR_MAX} px "
+                         f"(veio {margem_inferior}).")
+
+
+def _alinhamento(posicao: str, margem_inferior: int | None = None) -> tuple[int, int]:
+    """Alinhamento ASS (teclado numérico) e MarginV, respeitando as áreas livres do 9:16.
+    Na base, margem_inferior (se vier) troca o MarginV padrão."""
     if posicao == "centro":
         return 5, 0
     if posicao == "topo":
         return 8, TOPO_LIVRE + FOLGA
-    return 2, BASE_LIVRE + FOLGA
+    return 2, MARGEM_BASE if margem_inferior is None else margem_inferior
 
 
 def _cabecalho(linha_estilo: str) -> str:
@@ -207,17 +222,20 @@ def _cabecalho(linha_estilo: str) -> str:
 
 def gerar_ass(
     lista: list[dict], est: Legenda, posicao: str = "base", maiusculas: bool | None = None,
-    destacar_palavra: bool | None = None, estilo: str | None = None,
+    destacar_palavra: bool | None = None, estilo: str | None = None, margem_inferior: int | None = None,
 ) -> str:
     """Monta o texto do .ass (função pura). Sem `estilo`, sai igual ao editor antes dos estilos.
-    Com `estilo`, usa a predefinição; maiusculas e destacar_palavra passados valem por cima dela."""
+    Com `estilo`, usa a predefinição; maiusculas e destacar_palavra passados valem por cima dela.
+    margem_inferior (só na base) é o MarginV em px; sem ela, MARGEM_BASE."""
+    validar_margem(posicao, margem_inferior)
     if estilo is not None:
-        return _gerar_ass_estilo(lista, posicao, maiusculas, destacar_palavra, estilo)
-    return _gerar_ass_classico(lista, est, posicao, bool(maiusculas), bool(destacar_palavra))
+        return _gerar_ass_estilo(lista, posicao, maiusculas, destacar_palavra, estilo, margem_inferior)
+    return _gerar_ass_classico(lista, est, posicao, bool(maiusculas), bool(destacar_palavra), margem_inferior)
 
 
-def _gerar_ass_classico(lista: list[dict], est: Legenda, posicao: str, maiusculas: bool, destacar_palavra: bool) -> str:
-    alinhamento, margem_v = _alinhamento(posicao)
+def _gerar_ass_classico(lista: list[dict], est: Legenda, posicao: str, maiusculas: bool, destacar_palavra: bool,
+                        margem_inferior: int | None = None) -> str:
+    alinhamento, margem_v = _alinhamento(posicao, margem_inferior)
     margem_lado = LADO_LIVRE + FOLGA
     linha_estilo = (
         f"Style: NeoGen,{est.fonte},{est.tamanho},{_ass_cor(est.cor_texto)},{_ass_cor(est.cor_destaque)},"
@@ -285,8 +303,8 @@ def limites(est: Legenda, estilo: str | None) -> Legenda:
 
 
 def _linha_estilo(pre: EstiloLegenda, posicao: str, nome: str, texto: str, borda: int, contorno: int,
-                  sombra: int) -> str:
-    alinhamento, margem_v = _alinhamento(posicao)
+                  sombra: int, margem_inferior: int | None = None) -> str:
+    alinhamento, margem_v = _alinhamento(posicao, margem_inferior)
     margem_lado = LADO_LIVRE + FOLGA
     return (
         f"Style: {nome},{pre.fonte},{pre.tamanho},{texto},{texto},"
@@ -296,16 +314,17 @@ def _linha_estilo(pre: EstiloLegenda, posicao: str, nome: str, texto: str, borda
     )
 
 
-def _linhas_estilo(pre: EstiloLegenda, posicao: str) -> str:
+def _linhas_estilo(pre: EstiloLegenda, posicao: str, margem_inferior: int | None = None) -> str:
     texto = hex_para_ass(pre.cor_texto)
     if pre.borda == "contorno":
-        return _linha_estilo(pre, posicao, "NeoGen", texto, 1, pre.contorno, pre.sombra)
+        return _linha_estilo(pre, posicao, "NeoGen", texto, 1, pre.contorno, pre.sombra, margem_inferior)
     # Caixa em duas camadas: a libass desenha uma caixa por trecho de cor, e com o destaque as caixas
     # semitransparentes se sobrepõem em faixas. Por isso a caixa (BorderStyle 3, cor no OutlineColour,
     # texto invisível) sai inteira na camada 0, e o texto com o destaque, sem borda, na camada 1.
     return "\n".join([
-        _linha_estilo(pre, posicao, "NeoGenCaixa", hex_para_ass(pre.cor_texto, 0.0), 3, pre.contorno, 0),
-        _linha_estilo(pre, posicao, "NeoGen", texto, 1, 0, 0),
+        _linha_estilo(pre, posicao, "NeoGenCaixa", hex_para_ass(pre.cor_texto, 0.0), 3, pre.contorno, 0,
+                      margem_inferior),
+        _linha_estilo(pre, posicao, "NeoGen", texto, 1, 0, 0, margem_inferior),
     ])
 
 
@@ -350,7 +369,7 @@ def _texto_janela(palavras: list[str], ativa: int | None, cor_texto: str, cor_de
 
 
 def _gerar_ass_estilo(lista: list[dict], posicao: str, maiusculas: bool | None,
-                      destacar_palavra: bool | None, estilo: str) -> str:
+                      destacar_palavra: bool | None, estilo: str, margem_inferior: int | None = None) -> str:
     if estilo not in ESTILOS:
         raise ValueError(f"Estilo desconhecido: {estilo} (use {', '.join(NOMES)})")
     pre = ESTILOS[estilo]
@@ -369,7 +388,7 @@ def _gerar_ass_estilo(lista: list[dict], posicao: str, maiusculas: bool | None,
         for n, (ini, fim, ativa) in enumerate(janelas):
             texto = (entrada if n == 0 else "") + _texto_janela(palavras, ativa, cor_texto, cor_dest)
             eventos.append(f"Dialogue: {camada},{_tempo_ass(ini)},{_tempo_ass(fim)},NeoGen,,0,0,0,,{texto}")
-    return _cabecalho(_linhas_estilo(pre, posicao)) + "\n" + "\n".join(eventos) + "\n"
+    return _cabecalho(_linhas_estilo(pre, posicao, margem_inferior)) + "\n" + "\n".join(eventos) + "\n"
 
 
 def gerar_srt(lista: list[dict]) -> str:
