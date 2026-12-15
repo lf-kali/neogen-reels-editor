@@ -21,7 +21,7 @@ from typing import Callable
 from pathlib import Path
 
 from . import cortes, exportar, fases, legenda, transcricao, video
-from .config import Config
+from .config import CLIMAS, Config
 from .fases import audio, cor
 from .pastas import SUB_EDITOR, ErroPasta, Pasta, videos_brutos
 from .trabalhos import Progresso
@@ -254,12 +254,14 @@ def _baixar_trilha(abrir_trilhas: Callable[[], Pasta] | None, clima: str, musica
 def tratar_audio(cfg: Config, pasta: Pasta, progresso: Progresso, abrir_trilhas: Callable[[], Pasta] | None = None,
                  clima: str | None = None, musica: str | None = None, volume_trilha_db: float = -18.0,
                  so_voz: bool = False) -> dict:
+    if clima and clima not in CLIMAS:
+        raise ValueError(f"Clima {clima!r} não existe. Use um destes: {', '.join(CLIMAS)}.")
     estado = _estado(pasta)
     origem_etapa = fases.ultima(estado, ate="audio")
     if origem_etapa is None:
         raise ValueError("Rode cortar antes de tratar_audio.")
     if musica and not clima:
-        raise ValueError(f"Informe o clima da música ({', '.join(audio.CLIMAS)}).")
+        raise ValueError(f"Informe o clima da música ({', '.join(CLIMAS)}).")
     avisos = []
     with _temp(cfg) as tmp:
         progresso(f"baixando o vídeo da etapa {origem_etapa}")

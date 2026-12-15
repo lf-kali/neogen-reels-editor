@@ -21,7 +21,7 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.3.0"  # a fase 3 mudou o schema de legendar e cortar
+            assert c.server_info.version == __version__ == "0.3.1"  # 0.3.1: moods novos no enum de clima
             nomes = sorted(t.name for t in await c.list_tools())
             assert nomes == ["aplicar_cor", "cortar", "exportar", "legendar", "status", "transcrever",
                              "tratar_audio"]

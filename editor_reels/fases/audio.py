@@ -32,7 +32,6 @@ LRA = 11
 LIMPEZA = "highpass=f=80,afftdn=nr=10:nf=-50:tn=1"
 EXT_AUDIO = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac", ".opus")
 FADE_FIM = 1.5
-CLIMAS = ("animada", "tranquila", "tensa")
 
 
 def _loudnorm(extra: str = "") -> str:
