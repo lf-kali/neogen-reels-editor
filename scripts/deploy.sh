@@ -10,7 +10,7 @@ CLIENT_ID="${3:?informe o client id do cliente OAuth web}"
 REGIAO=southamerica-east1
 SERVICO=editor-reels
 SA="editor-reels@${PROJETO}.iam.gserviceaccount.com"
-# Pasta "Trilhas" do Drive (subpastas animada, tranquila, tensa). Troca com TRILHAS_PASTA_ID=... antes do comando.
+# Pasta "Trilhas" do Drive (uma subpasta por mood, os nomes de CLIMAS em editor_reels/config.py). Troca com TRILHAS_PASTA_ID=... antes do comando.
 TRILHAS="${TRILHAS_PASTA_ID:-1OrAkqzaAu1cn3GugO5Wu5nOXJOFVjnJ7}"
 # Bucket onde o FastMCP guarda o estado do login do conector (cadastro do cliente e tokens,
 # criptografados com JWT_CHAVE). Sem ele, esse estado fica no disco em memória da instância
