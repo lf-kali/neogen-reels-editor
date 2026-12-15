@@ -12,6 +12,9 @@ import asyncio
 import logging
 import os
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
 
 from fastmcp import FastMCP
@@ -27,6 +30,17 @@ from .trabalhos import Gerente
 from .transcricao import Transcritor
 
 log = logging.getLogger("editor_reels")
+
+# Incidente de 14/12/2026: o abrir (Drive, síncrono) rodava no loop de eventos; com o Drive lento o
+# uvicorn parou e o Cloud Run passou a responder 429 a tudo. Agora:
+# - o abrir roda num pool próprio e pequeno; quando todas as vagas estão ocupadas (Drive travado),
+#   o pedido é recusado na hora em vez de entrar numa fila sem fim;
+# - a espera pelos trabalhos não usa thread: consulta o estado (em memória) algumas vezes por segundo,
+#   então status e /saude nunca dependem de uma thread livre.
+THREADS_ABRIR = 8
+ESPERA_MAX = 240.0  # teto de esperar_segundos
+LIMITE_ABRIR = 20.0  # tempo mínimo que um pedido dá ao Drive para abrir a pasta, mesmo com esperar_segundos menor
+INTERVALO_ESPERA = 0.25  # de quanto em quanto tempo a espera olha o estado do trabalho
 
 INSTRUCOES = """\
 Editor de Reels da NeoGen. Fluxo: transcrever -> (você escolhe os trechos lendo a
@@ -79,6 +93,11 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
                   auth=provedor, middleware=[*middlewares, RegistrarListaDeFerramentas()])
     transcritor = transcritor or Transcritor(cfg.whisper_modelo, cfg.whisper_pasta, cfg.whisper_threads)
     gerente = Gerente(cfg.pasta_trabalho / "trabalhos")
+    pool_abrir = ThreadPoolExecutor(max_workers=THREADS_ABRIR, thread_name_prefix="abrir")
+    # Aberturas em andamento, contando as que já desistiram mas seguem presas no Drive (até o timeout
+    # de 60 s do cliente): é o que ocupa as vagas do pool.
+    abrindo = {"n": 0}
+    trava_abrir = threading.Lock()
 
     def abrir(pasta_id: str) -> pastas.Pasta:
         try:
@@ -86,19 +105,64 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         except pastas.ErroPasta as e:
             raise ToolError(str(e)) from e
 
+    def liberar_vaga(_futuro) -> None:
+        with trava_abrir:
+            abrindo["n"] -= 1
+
+    async def abrir_sem_bloquear(tipo: str, pasta_id: str, prazo: float) -> pastas.Pasta:
+        with trava_abrir:
+            if abrindo["n"] >= THREADS_ABRIR:
+                log.warning("%s: %d aberturas presas no Drive; recusando %s", tipo, abrindo["n"], pasta_id)
+                raise ToolError("O Drive está lento e já há várias pastas esperando para abrir. "
+                                "Tente de novo em um minuto.")
+            abrindo["n"] += 1
+        try:
+            tarefa = pool_abrir.submit(abrir, pasta_id)
+        except BaseException:  # ex.: "can't start new thread" sem memória: a vaga reservada volta
+            liberar_vaga(None)
+            raise
+        # A vaga volta quando a tarefa do pool termina de qualquer jeito: com resultado, com erro ou
+        # cancelada antes de começar (pedido cancelado). O callback roda uma vez só em todos os casos.
+        tarefa.add_done_callback(liberar_vaga)
+        futuro = asyncio.wrap_future(tarefa)
+        try:
+            async with asyncio.timeout(prazo) as relogio:
+                return await futuro
+        except TimeoutError:
+            if not relogio.expired():  # TimeoutError vindo de dentro do abrir, não do prazo
+                raise ToolError("Não consegui abrir a pasta no Drive (tempo esgotado). Tente de novo.") from None
+            log.warning("%s: o Drive não respondeu em %.0f s ao abrir %s", tipo, prazo, pasta_id)
+            raise ToolError(f"O Drive não respondeu em {prazo:.0f} s ao abrir a pasta. "
+                            "Tente de novo em instantes.") from None
+
+    async def aguardar(tid: str, segundos: float) -> dict | None:
+        """Espera o trabalho terminar por até `segundos`, sem ocupar thread (o estado fica em memória)."""
+        fim = time.monotonic() + segundos
+        while True:
+            t = gerente.status(tid)
+            falta = fim - time.monotonic()
+            if t is None or t["estado"] in ("concluido", "erro") or falta <= 0:
+                return t
+            await asyncio.sleep(min(INTERVALO_ESPERA, falta))
+
     async def iniciar_e_esperar(tipo: str, pasta_id: str, funcao, esperar: float) -> dict:
-        t = gerente.iniciar(tipo, pasta_id, funcao)
-        t = await asyncio.to_thread(gerente.aguardar, t["id"], max(0.0, min(esperar, 240.0)))
-        return _resposta(t)
+        """Abre a pasta, inicia o trabalho funcao(pasta, progresso) e espera por ele.
+        O pedido inteiro dura no máximo max(esperar_segundos, LIMITE_ABRIR) segundos: o que o
+        abrir gastou sai da espera pelo trabalho, e um Drive travado no abrir vira erro."""
+        inicio = time.monotonic()
+        limite = max(0.0, min(esperar, ESPERA_MAX))
+        pasta = await abrir_sem_bloquear(tipo, pasta_id, max(limite, LIMITE_ABRIR))
+        # iniciar só registra o trabalho (memória e um JSON pequeno no /tmp, que no Cloud Run é memória).
+        t = gerente.iniciar(tipo, pasta_id, lambda prog: funcao(pasta, prog))
+        return _resposta(await aguardar(t["id"], max(0.0, limite - (time.monotonic() - inicio))))
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def transcrever(pasta_id: str, forcar: bool = False, esperar_segundos: float = 50) -> dict:
         """Transcreve os takes de bruto/ (pt-BR, tempo de cada palavra) e guarda em
         _editor/transcricao.json. Takes que não mudaram não são refeitos (use forcar=True para refazer)."""
-        pasta = abrir(pasta_id)
         return await iniciar_e_esperar(
             "transcrever", pasta_id,
-            lambda prog: pipeline.transcrever(cfg, pasta, transcritor, prog, forcar), esperar_segundos)
+            lambda pasta, prog: pipeline.transcrever(cfg, pasta, transcritor, prog, forcar), esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def cortar(
@@ -120,13 +184,12 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         enquadramento: preencher (corta as bordas) ou ajustar (quadro inteiro com fundo desfocado).
         Devolve falas_montadas: as falas no tempo do vídeo montado, no formato do transcrever
         ([início–fim] texto e embaixo palavra@segundo), também gravadas em _editor/montagem.json."""
-        pasta = abrir(pasta_id)
         lista = [cortes.Trecho(t.arquivo, t.inicio, t.fim) for t in trechos]
         opc = cortes.Opcoes(remover_silencios=remover_silencios, remover_vicios=remover_vicios,
                             silencio_min=silencio_min, respiro_fim=respiro_fim, vicios_extras=vicios_extras or [])
         return await iniciar_e_esperar(
             "cortar", pasta_id,
-            lambda prog: pipeline.cortar(cfg, pasta, lista, opc, enquadramento, prog), esperar_segundos)
+            lambda pasta, prog: pipeline.cortar(cfg, pasta, lista, opc, enquadramento, prog), esperar_segundos)
 
     def abrir_trilhas() -> pastas.Pasta:
         return pastas.abrir(cfg, _id_da_pasta(cfg.trilhas_pasta_id), servico_drive)
@@ -140,10 +203,9 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         """Iguala exposição e balanço de branco entre os takes do vídeo montado e aplica
         um LUT neutro e discreto (cor fiel: a peça e o defeito aparecem como são).
         intensidade_lut vai de 0 (sem LUT, só a correção) a 1. Grava previa-cor-vN.mp4."""
-        pasta = abrir(pasta_id)
         return await iniciar_e_esperar(
             "aplicar_cor", pasta_id,
-            lambda prog: pipeline.aplicar_cor(cfg, pasta, prog, intensidade_lut), esperar_segundos)
+            lambda pasta, prog: pipeline.aplicar_cor(cfg, pasta, prog, intensidade_lut), esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def tratar_audio(
@@ -161,11 +223,11 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         Se a voz estiver abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o
         volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado vem
         com volume_voz_antes_lufs nulo."""
-        pasta = abrir(pasta_id)
         trilhas = abrir_trilhas if cfg.trilhas_pasta_id else None
         return await iniciar_e_esperar(
             "tratar_audio", pasta_id,
-            lambda prog: pipeline.tratar_audio(cfg, pasta, prog, trilhas, clima, musica, volume_trilha_db, so_voz),
+            lambda pasta, prog: pipeline.tratar_audio(cfg, pasta, prog, trilhas, clima, musica, volume_trilha_db,
+                                                      so_voz),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
@@ -187,11 +249,11 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         - classico: Inter SemiBold 62, branco, contorno preto e sombra, sem destaque nem animação.
         - impacto: Space Grotesk 96 em maiúsculas, até 2 palavras por vez, palavra falada em amarelo, pop.
         maiusculas e destacar_palavra, quando passados, valem por cima do estilo."""
-        pasta = abrir(pasta_id)
         corr = [c.model_dump() for c in (correcoes or [])]
         return await iniciar_e_esperar(
             "legendar", pasta_id,
-            lambda prog: pipeline.legendar(cfg, pasta, prog, corr, posicao, maiusculas, destacar_palavra, estilo),
+            lambda pasta, prog: pipeline.legendar(cfg, pasta, prog, corr, posicao, maiusculas, destacar_palavra,
+                                                  estilo),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
@@ -200,16 +262,15 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         do Reels, a partir da etapa mais recente (legenda, áudio, cor ou montagem). Se
         tratar_audio rodou com so_voz, grava também 01-so-voz.mp4. Com limpar=True, manda
         as prévias e os vídeos intermediários para a lixeira."""
-        pasta = abrir(pasta_id)
         return await iniciar_e_esperar(
             "exportar", pasta_id,
-            lambda prog: pipeline.exportar_final(cfg, pasta, prog, limpar), esperar_segundos)
+            lambda pasta, prog: pipeline.exportar_final(cfg, pasta, prog, limpar), esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": True})
     async def status(trabalho_id: str, esperar_segundos: float = 30) -> dict:
         """Mostra como está um trabalho (na_fila, rodando, concluido ou erro) e o
         resultado quando terminar. Espera até esperar_segundos por uma mudança."""
-        t = await asyncio.to_thread(gerente.aguardar, trabalho_id, max(0.0, min(esperar_segundos, 240.0)))
+        t = await aguardar(trabalho_id, max(0.0, min(esperar_segundos, ESPERA_MAX)))
         if t is None:
             raise ToolError("Não conheço esse trabalho. O servidor pode ter reiniciado: rode a ferramenta de novo.")
         return _resposta(t)
@@ -218,7 +279,8 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
     async def saude(_req: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "versao": __version__, "ocupado": gerente.ocupado()})
 
-    mcp._editor = {"cfg": cfg, "gerente": gerente, "caminho": caminho}  # usado nos testes
+    mcp._editor = {"cfg": cfg, "gerente": gerente, "caminho": caminho, "abrindo": abrindo,
+                   "abrir_sem_bloquear": abrir_sem_bloquear}  # usado nos testes
     return mcp
 
 
