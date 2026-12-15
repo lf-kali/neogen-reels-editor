@@ -2,7 +2,8 @@
 
 Respeita as áreas que a interface do Instagram cobre no Reels, pelo guia de anúncios da
 Meta (14% do topo, 35% da base e 6% de cada lado): 269 px do topo, 672 px da base e 65 px
-de cada lado, mais FOLGA. Na base, a legenda termina em y=1208, acima dos botões da direita.
+de cada lado, mais FOLGA. Na base, o padrão é MarginV 560 (a legenda termina em y=1360, um pouco
+dentro da faixa dos botões, decisão do Kali na 0.3.4); anúncio da Meta usa 712 (termina em y=1208).
 """
 
 from __future__ import annotations
@@ -17,8 +18,11 @@ from .estilos_legenda import DESTAQUE_PADRAO, ESTILOS, NOMES, EstiloLegenda
 
 TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE = 269, 672, 65  # Meta, em 1080x1920 (antes 250, 340, 60)
 FOLGA = 40  # distância extra da área livre
-MARGEM_BASE = BASE_LIVRE + FOLGA  # MarginV padrão da posição base (a legenda termina em y=1208)
-# Limites do margem_inferior do legendar. Abaixo de MARGEM_BASE a legenda entra na faixa dos
+MARGEM_BASE = 560  # MarginV padrão da posição base (a legenda termina em y=1360)
+# Margem do anúncio da Meta (a legenda termina em y=1208). Até ela, a legenda de base fica
+# embaixo do CTA e da logo; acima, as frases no tempo do gancho ou do CTA voltam para MARGEM_BASE.
+MARGEM_META = BASE_LIVRE + FOLGA
+# Limites do margem_inferior do legendar. Abaixo de MARGEM_META a legenda entra na faixa dos
 # botões do Instagram (de propósito, decisão do Kali); 1300 põe o fim da legenda em y=620.
 MARGEM_INFERIOR_MIN, MARGEM_INFERIOR_MAX = 180, 1300
 # Artigos, preposições, contrações e conjunções: a frase não termina nelas.

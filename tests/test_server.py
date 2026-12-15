@@ -21,7 +21,7 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.3.3"  # 0.3.3: margem_inferior no legendar
+            assert c.server_info.version == __version__ == "0.3.4"  # 0.3.4: Inter e margem padrão 560
             nomes = sorted(t.name for t in await c.list_tools())
             assert nomes == ["aplicar_cor", "aplicar_efeitos", "cortar", "exportar", "fazer_capa", "legendar",
                              "status", "transcrever", "tratar_audio"]
@@ -32,7 +32,7 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             assert "neogen" in legendar.description and "impacto" in legendar.description
             margem = legendar.input_schema["properties"]["margem_inferior"]["anyOf"][0]
             assert (margem["minimum"], margem["maximum"]) == (180, 1300)
-            assert "margem_inferior" in legendar.description and "712" in legendar.description
+            assert "margem_inferior" in legendar.description and "560" in legendar.description and "712" in legendar.description
             r = _dados(await c.call_tool("transcrever", {"pasta_id": dir_pasta.name, "esperar_segundos": 0}))
             tid = r["trabalho_id"]
             for _ in range(60):

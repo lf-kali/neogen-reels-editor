@@ -11,10 +11,13 @@ CIMENTO = "#FCFAF6"  # fundo cimento
 BRANCO = "#FFFFFF"
 PRETO = "#000000"
 
-FONTE_TITULO = "Space Grotesk"  # fontes/SpaceGrotesk-Bold.ttf
+# Tudo em Inter 4.1 (rsms/inter, OFL); a Space Grotesk saiu na 0.3.4 (decisão do Kali, 15/12/2026).
+# Os nomes são os da família de cada arquivo estático, que é como a libass acha a fonte.
+FONTE_TITULO = "Inter ExtraBold"  # fontes/Inter-ExtraBold.ttf: neogen, legenda simples, gancho, CTA, capa
+FONTE_IMPACTO = "Inter Black"  # fontes/Inter-Black.ttf: estilo impacto
 FONTE_TEXTO = "Inter"  # fontes/Inter-Bold.ttf
 FONTE_TEXTO_SEMINEGRITO = "Inter SemiBold"  # fontes/Inter-SemiBold.ttf
-ARQUIVO_FONTE_TITULO = "SpaceGrotesk-Bold.ttf"  # para o Pillow (capa)
+ARQUIVO_FONTE_TITULO = "Inter-ExtraBold.ttf"  # para o Pillow (capa)
 
 # Logos em marca/ (raiz do repositório): os SVGs que o Kali mandou e um PNG de cada, com fundo
 # transparente (convertidos com o Inkscape, 1200 px de largura). Não desenhar nem gerar logo.

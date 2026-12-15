@@ -34,7 +34,10 @@ def test_ass_usa_cores_e_areas_livres():
     assert campos[3] == "&H00F6FAFC"  # #FCFAF6 em BGR
     assert campos[5] == "&H00181A1B"  # #1B1A18
     margem_l, margem_r, margem_v = int(campos[19]), int(campos[20]), int(campos[21])
-    assert margem_l >= 65 and margem_r >= 65 and margem_v >= 672  # áreas da Meta
+    assert margem_l >= 65 and margem_r >= 65  # lados da Meta
+    assert margem_v == legenda.MARGEM_BASE == 560  # base: padrão do Kali (0.3.4), dentro da faixa dos botões
+    anuncio = legenda.gerar_ass(legenda.frases([w("Oi", 0, 0.5)], est), est, margem_inferior=legenda.MARGEM_META)
+    assert int(next(l for l in anuncio.splitlines() if l.startswith("Style: NeoGen")).split(",")[21]) >= 672
     assert "PlayResY: 1920" in ass
 
 
@@ -329,7 +332,7 @@ def test_estilo_desconhecido_da_erro():
 
 def test_estilos_respeitam_areas_livres():
     for estilo in estilos_legenda.NOMES:
-        for posicao, minimo in (("base", 672), ("topo", 269)):
+        for posicao, minimo in (("base", legenda.MARGEM_BASE), ("topo", 269)):
             ass = legenda.gerar_ass([], Legenda(), posicao=posicao, estilo=estilo)
             campos = next(l for l in ass.splitlines() if l.startswith("Style:")).split(",")
             assert int(campos[19]) >= 65 and int(campos[20]) >= 65 and int(campos[21]) >= minimo
@@ -367,7 +370,7 @@ def _margem_v(ass: str, nome: str = "NeoGen") -> int:
 def test_margem_inferior_vira_o_margin_v_da_base(estilo):
     fr = legenda.frases([w("Oi", 0, 0.5)], Legenda())
     padrao = legenda.gerar_ass(fr, Legenda(), estilo=estilo)
-    assert _margem_v(padrao) == legenda.MARGEM_BASE == 712
+    assert _margem_v(padrao) == legenda.MARGEM_BASE == 560 and legenda.MARGEM_META == 712
     assert legenda.gerar_ass(fr, Legenda(), estilo=estilo, margem_inferior=None) == padrao
     for margem in (180, 400, 1300):
         ass = legenda.gerar_ass(fr, Legenda(), estilo=estilo, margem_inferior=margem)
@@ -389,3 +392,29 @@ def test_margem_inferior_so_na_base(posicao):
     with pytest.raises(ValueError, match="só vale com posicao='base'"):
         legenda.validar_margem(posicao, 400)
     legenda.validar_margem(posicao, None)
+
+
+# ------------------------------------------------------------------ fontes (0.3.4: só Inter)
+
+
+def _familias_em_fontes() -> set[str]:
+    from editor_reels.config import Config
+    import shutil
+    import subprocess
+    if shutil.which("fc-scan") is None:
+        pytest.skip("fc-scan (fontconfig) não instalado")
+    familias = set()
+    for ttf in Config().pasta_fontes.glob("*.ttf"):
+        r = subprocess.run(["fc-scan", "--format", "%{family}\n", str(ttf)], capture_output=True, text=True,
+                           check=True)
+        familias |= {f.strip() for f in r.stdout.replace("\n", ",").split(",") if f.strip()}
+    return familias
+
+
+def test_toda_fonte_usada_esta_em_fontes_com_o_nome_da_familia():
+    from editor_reels.config import Config
+    usadas = {pre.fonte for pre in estilos_legenda.ESTILOS.values()} | {Legenda().fonte, marca.FONTE_TITULO}
+    assert usadas == {"Inter ExtraBold", "Inter Black", "Inter", "Inter SemiBold"}
+    assert usadas <= _familias_em_fontes()  # a libass acha pelo nome no fontsdir
+    assert (Config().pasta_fontes / marca.ARQUIVO_FONTE_TITULO).is_file()  # capa (Pillow)
+    assert not list(Config().pasta_fontes.glob("SpaceGrotesk*"))
