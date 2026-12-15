@@ -143,7 +143,7 @@ No Drive não há nada para compartilhar no modo `usuario`: o servidor entra com
    gcloud run deploy editor-reels \
      --source . --region southamerica-east1 \
      --service-account editor-reels@<PROJETO>.iam.gserviceaccount.com \
-     --memory 4Gi --cpu 2 --concurrency 4 --max-instances 1 --min-instances 0 \
+     --memory 4Gi --cpu 2 --concurrency 20 --max-instances 1 --min-instances 0 \
      --no-cpu-throttling --timeout 3600 --execution-environment gen2 \
      --allow-unauthenticated \
      --set-env-vars AUTH_MODO=google,DRIVE_MODO=usuario,WHISPER_MODELO=small,EMAILS_PERMITIDOS=<teu-email>,GOOGLE_CLIENT_ID=<id-do-cliente-web>,URL_PUBLICA=https://<URL> \
@@ -155,7 +155,8 @@ No Drive não há nada para compartilhar no modo `usuario`: o servidor entra com
 Por que esses números:
 - `--allow-unauthenticated`: o app do Claude precisa alcançar o servidor; quem barra é o login Google do próprio servidor.
 - `--memory 4Gi --cpu 2`: o modelo small do whisper mais o FFmpeg cabem com folga. O disco do Cloud Run fica na memória, então takes brutos muito longos (mais de 1 GB somados) pedem `--memory 8Gi`.
-- `--concurrency 4` em vez de 1: assim o `status` responde enquanto um vídeo processa. Os trabalhos em si rodam um de cada vez dentro do servidor.
+- `--concurrency 20`: o `status` e os outros pedidos respondem enquanto um vídeo processa ou um pedido espera o Drive. Os trabalhos em si rodam um de cada vez dentro do servidor. Com 4, poucos pedidos esperando (até 240 s cada) enchiam a instância, e como ela é uma só o Cloud Run passava a responder 429 a tudo (incidente de 14/12/2026).
+- O Drive não roda no loop de eventos. Abrir a pasta vai para um pool próprio de 8 threads (`THREADS_ABRIR` em `server.py`); com todas ocupadas (Drive travado), o pedido é recusado na hora em vez de entrar numa fila. A espera pelos trabalhos não usa thread: olha o estado, que fica em memória, 4 vezes por segundo. Assim `status` e `/saude` respondem mesmo com o Drive travado. Um pedido dura no máximo `max(esperar_segundos, 20 s)`: o tempo de abrir a pasta sai da espera, e um Drive travado no abrir vira erro. O cliente do Drive é o padrão do `googleapiclient`, que já tem timeout de 60 s por operação de rede e trata o 308 do upload em partes (um `httplib2.Http` próprio quebraria uploads acima de 16 MB).
 - `--max-instances 1`: o estado dos trabalhos fica na memória da instância.
 - `--no-cpu-throttling`: o trabalho continua depois que a ferramenta responde; sem isso a CPU para entre chamadas. Com `--min-instances 0` não há custo parado.
 - `--timeout 3600`: margem para chamadas que esperam o trabalho.

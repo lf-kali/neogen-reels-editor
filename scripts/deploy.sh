@@ -46,7 +46,7 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_AUTH}" --project "$
 
 gcloud run deploy "$SERVICO" --project "$PROJETO" \
   --source . --region "$REGIAO" --service-account "$SA" \
-  --memory 4Gi --cpu 2 --concurrency 4 --max-instances 1 --min-instances 0 \
+  --memory 4Gi --cpu 2 --concurrency 20 --max-instances 1 --min-instances 0 \
   --no-cpu-throttling --timeout 3600 --execution-environment gen2 \
   --allow-unauthenticated \
   --add-volume "name=auth,type=cloud-storage,bucket=${BUCKET_AUTH},mount-options=uid=1000;gid=1000;implicit-dirs" \

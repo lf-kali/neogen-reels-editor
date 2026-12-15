@@ -35,10 +35,13 @@ class Gerente:
         (self.pasta / f"{t['id']}.json").write_text(json.dumps(t, ensure_ascii=False), "utf-8")
 
     def _atualizar(self, tid: str, **campos) -> None:
+        # Grava o JSON fora da trava: o status (no loop de eventos) disputa esta trava e não pode
+        # esperar I/O de disco. Só a thread do trabalho atualiza o trabalho, então a ordem se mantém.
         with self._trava:
             t = self._dados[tid]
             t.update(campos, atualizado=time.time())
-            self._salvar(t)
+            copia = dict(t)
+        self._salvar(copia)
 
     def iniciar(self, tipo: str, pasta_id: str, funcao: Callable[[Progresso], dict]) -> dict:
         tid = f"{tipo}-{uuid.uuid4().hex[:10]}"
@@ -48,7 +51,7 @@ class Gerente:
         with self._trava:
             self._dados[tid] = t
             self._fim[tid] = threading.Event()
-            self._salvar(t)
+        self._salvar(dict(t))  # fora da trava e antes do submit: o trabalho ainda não começou
 
         def rodar():
             self._atualizar(tid, estado="rodando", etapa="começando")
