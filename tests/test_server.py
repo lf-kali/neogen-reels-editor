@@ -21,7 +21,7 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.3.2"  # 0.3.2: efeitos, textos e capa
+            assert c.server_info.version == __version__ == "0.3.3"  # 0.3.3: margem_inferior no legendar
             nomes = sorted(t.name for t in await c.list_tools())
             assert nomes == ["aplicar_cor", "aplicar_efeitos", "cortar", "exportar", "fazer_capa", "legendar",
                              "status", "transcrever", "tratar_audio"]
@@ -30,6 +30,9 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             opcoes = legendar.input_schema["properties"]["estilo"]["anyOf"][0]["enum"]
             assert tuple(opcoes) == estilos_legenda.NOMES  # o app vê as opções no schema
             assert "neogen" in legendar.description and "impacto" in legendar.description
+            margem = legendar.input_schema["properties"]["margem_inferior"]["anyOf"][0]
+            assert (margem["minimum"], margem["maximum"]) == (180, 1300)
+            assert "margem_inferior" in legendar.description and "712" in legendar.description
             r = _dados(await c.call_tool("transcrever", {"pasta_id": dir_pasta.name, "esperar_segundos": 0}))
             tid = r["trabalho_id"]
             for _ in range(60):
@@ -81,6 +84,16 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             assert ",3,14,0,2," in (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
             res = await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "estilo": "neon"}, raise_on_error=False)
             assert res.is_error  # fora do enum
+            res = await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "margem_inferior": 100},
+                                    raise_on_error=False)
+            assert res.is_error  # abaixo do mínimo
+            r = _dados(await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "esperar_segundos": 120,
+                                                      "estilo": "neogen", "margem_inferior": 300}))
+            assert r["estado"] == "concluido", r
+            assert ",2,105,105,300,1" in (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
+            r = _dados(await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "esperar_segundos": 30,
+                                                      "posicao": "topo", "margem_inferior": 300}))
+            assert r["estado"] == "erro" and "posicao='base'" in r["erro"]
             r = _dados(await c.call_tool("legendar", {
                 "pasta_id": dir_pasta.name, "esperar_segundos": 120, "estilo": "neogen",
                 "gancho": {"texto": "Bateria no fim?", "destaque": "fim", "duracao": 2},

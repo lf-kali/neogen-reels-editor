@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import marca
-from .legenda import BASE_LIVRE, FOLGA, LADO_LIVRE, TOPO_LIVRE, _tempo_ass, escapar_texto, hex_para_ass
+from .legenda import BASE_LIVRE, LADO_LIVRE, MARGEM_BASE, TOPO_LIVRE, _tempo_ass, escapar_texto, hex_para_ass
 
 TOPO_SEGURO, BASE_SEGURA, LADO_SEGURO = TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE  # px, guia da Meta em 1080x1920
 GANCHO_Y = 300
@@ -142,14 +142,19 @@ def eventos(gancho: Gancho | None, cta: Cta | None, jan: dict[str, tuple[float, 
 # ------------------------------------------------------------------ legenda fora do caminho
 
 
-def _conflitos(posicao: str, jan: dict[str, tuple[float, float]]) -> list[tuple[float, float]]:
+def _conflitos(posicao: str, jan: dict[str, tuple[float, float]],
+               margem_inferior: int | None = None) -> list[tuple[float, float]]:
     """Janelas em que a legenda, na posição pedida, cairia em cima de um texto.
     No topo ela bate no gancho e também no CTA longo (com 3 ou mais linhas ele sobe até o topo);
-    no centro, bate no CTA. Na base não há conflito (o CTA e a logo ficam acima de y=900)."""
+    no centro, bate no CTA. Na base, com a margem padrão ou menor, não há conflito (o CTA e a logo
+    ficam acima de y=900); com margem_inferior acima da padrão a legenda sobe e pode bater no CTA,
+    na logo e no gancho, e nessas janelas volta para a margem padrão."""
     if posicao == "topo":
         return [jan[nome] for nome in ("gancho", "cta") if nome in jan]
     if posicao == "centro" and "cta" in jan:
         return [jan["cta"]]
+    if posicao == "base" and margem_inferior is not None and margem_inferior > MARGEM_BASE:
+        return [jan[nome] for nome in ("gancho", "cta") if nome in jan]
     return []
 
 
@@ -166,16 +171,18 @@ def _estilo_na_base(linha: str) -> str:
     campos = linha[len("Style: "):].split(",")
     campos[0] += "Base"
     campos[18] = "2"  # Alignment
-    campos[21] = str(BASE_LIVRE + FOLGA)  # MarginV
+    campos[21] = str(MARGEM_BASE)  # MarginV
     return "Style: " + ",".join(campos)
 
 
-def mesclar(ass: str, posicao: str, gancho: Gancho | None, cta: Cta | None, duracao: float) -> str:
-    """Põe gancho e CTA no .ass da legenda. Frases que cairiam em cima deles descem para a base."""
+def mesclar(ass: str, posicao: str, gancho: Gancho | None, cta: Cta | None, duracao: float,
+            margem_inferior: int | None = None) -> str:
+    """Põe gancho e CTA no .ass da legenda. Frases que cairiam em cima deles vão para a base,
+    com a margem padrão."""
     jan = janelas(gancho, cta, duracao)
     if not jan:
         return ass
-    conflitos = _conflitos(posicao, jan)
+    conflitos = _conflitos(posicao, jan, margem_inferior)
     estilos, eventos_ass, outras = [], [], []
     for linha in ass.splitlines():
         if linha.startswith("Style: "):

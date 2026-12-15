@@ -352,3 +352,40 @@ def test_caixa_sai_inteira_numa_camada_de_baixo():
     assert texto[15] == "1" and texto[16] == "0"  # texto sem borda
     for campo in (1, 2, 7, 18, 19, 20, 21):  # mesma fonte, tamanho, negrito, alinhamento e margens: ficam alinhados
         assert caixa[campo] == texto[campo]
+
+
+# ------------------------------------------------------------------ margem_inferior (0.3.3)
+
+
+def _margem_v(ass: str, nome: str = "NeoGen") -> int:
+    linha = next(l for l in ass.splitlines() if l.startswith(f"Style: {nome},"))
+    campos = linha[len("Style: "):].split(",")
+    return int(campos[21])
+
+
+@pytest.mark.parametrize("estilo", [None, "neogen", "caixa", "classico", "impacto"])
+def test_margem_inferior_vira_o_margin_v_da_base(estilo):
+    fr = legenda.frases([w("Oi", 0, 0.5)], Legenda())
+    padrao = legenda.gerar_ass(fr, Legenda(), estilo=estilo)
+    assert _margem_v(padrao) == legenda.MARGEM_BASE == 712
+    assert legenda.gerar_ass(fr, Legenda(), estilo=estilo, margem_inferior=None) == padrao
+    for margem in (180, 400, 1300):
+        ass = legenda.gerar_ass(fr, Legenda(), estilo=estilo, margem_inferior=margem)
+        assert _margem_v(ass) == margem
+        if estilo == "caixa":
+            assert _margem_v(ass, "NeoGenCaixa") == margem  # as duas camadas no mesmo lugar
+
+
+@pytest.mark.parametrize("margem", [179, 1301, 0, -10])
+def test_margem_inferior_fora_dos_limites(margem):
+    with pytest.raises(ValueError, match="de 180 a 1300"):
+        legenda.gerar_ass([], Legenda(), estilo="neogen", margem_inferior=margem)
+
+
+@pytest.mark.parametrize("posicao", ["topo", "centro"])
+def test_margem_inferior_so_na_base(posicao):
+    with pytest.raises(ValueError, match="só vale com posicao='base'"):
+        legenda.gerar_ass([], Legenda(), posicao=posicao, margem_inferior=400)
+    with pytest.raises(ValueError, match="só vale com posicao='base'"):
+        legenda.validar_margem(posicao, 400)
+    legenda.validar_margem(posicao, None)

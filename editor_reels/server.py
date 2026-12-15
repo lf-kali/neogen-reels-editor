@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import __version__, auth, cortes, pastas, pipeline, textos
+from . import __version__, auth, cortes, legenda, pastas, pipeline, textos
 from .config import CLIMAS, Config, carregar
 from .fases import efeitos
 from .trabalhos import Gerente
@@ -66,7 +66,7 @@ Editor de Reels da NeoGen. Fluxo:
 2. aplicar_cor -> o Kali aprova a prévia.
 3. aplicar_efeitos (zoom de ênfase e B-roll de broll/; sem prévia, segue direto).
 4. tratar_audio (sem prévia, segue direto).
-5. legendar, com gancho, cta e logo -> fazer_capa -> mostre a prévia da legenda e a
+5. legendar, com gancho, cta e logo (opcionais) -> fazer_capa -> mostre a prévia da legenda e a
    capa juntas, numa parada só, e espere o ok.
 6. exportar (grava 01.mp4 na pasta do Reels; a capa.png fica).
 Sempre mostre o link da prévia e espere o ok antes de seguir. Cor, efeitos, áudio,
@@ -80,6 +80,7 @@ O cortar devolve falas_montadas: as falas já no tempo do vídeo montado
 (palavra@segundo); use esses tempos, não os da transcrição, para marcar gancho,
 CTA, zooms e coberturas. Na legendar, prefira estilo="neogen" (padrão da marca);
 caixa, classico e impacto são as outras opções. Sem estilo sai a legenda simples.
+margem_inferior (só na base) sobe ou desce a legenda; o padrão é 712 px.
 A capa: fazer_capa devolve uma folha de contato com 4 candidatos; o frame limpo
 (capa-frame.png) serve para montar outras versões no canvas de design.
 """
@@ -308,6 +309,8 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         gancho: GanchoIn | None = None,
         cta: CtaIn | None = None,
         logo: bool = False,
+        margem_inferior: Annotated[int, Field(ge=legenda.MARGEM_INFERIOR_MIN,
+                                              le=legenda.MARGEM_INFERIOR_MAX)] | None = None,
         esperar_segundos: float = 50,
     ) -> dict:
         """Gera a legenda do vídeo montado em frases curtas sincronizadas e queima no
@@ -322,7 +325,13 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         gancho: {texto, destaque (uma palavra, em amarelo-sol), duracao (padrão 3 s)}: no alto,
         no começo, entra com pop e sai com fade. cta: {texto, inicio (padrão: os últimos 3 s)}:
         mesmo estilo, no meio do quadro, até o fim; só texto. logo=True põe a logo branca
-        embaixo do CTA, com fade (pede cta). A legenda nunca cai em cima do gancho nem do CTA.
+        embaixo do CTA, com fade (pede cta). gancho, cta e logo são opcionais: o CTA nem sempre
+        aparece. A legenda nunca cai em cima do gancho nem do CTA.
+        margem_inferior (px, de 180 a 1300; só com posicao="base"): distância da legenda até a
+        base do quadro (MarginV). Padrão 712, logo acima dos botões do Instagram; abaixo de 712
+        a legenda entra na faixa dos botões, acima ela sobe. Sem CTA, vale no vídeo todo; com
+        margem acima de 712, as frases que caem no tempo do gancho ou do CTA voltam para 712,
+        embaixo deles.
         Depois rode fazer_capa e mostre a prévia e a capa juntas."""
         corr = [c.model_dump() for c in (correcoes or [])]
         g = textos.Gancho(**gancho.model_dump()) if gancho else None
@@ -330,7 +339,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         return await iniciar_e_esperar(
             "legendar", pasta_id,
             lambda pasta, prog: pipeline.legendar(cfg, pasta, prog, corr, posicao, maiusculas, destacar_palavra,
-                                                  estilo, g, c, logo),
+                                                  estilo, g, c, logo, margem_inferior),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
