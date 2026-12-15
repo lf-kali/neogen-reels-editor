@@ -80,4 +80,4 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e, n
 
 ## Débitos conhecidos
 
-- Legenda (casos raros, baixa prioridade): texto que termina numa palavra de ligação sozinha depois de pausa, com a linha anterior também terminando em ligação, sai "numa dos" | "as"; uma palavra que abre frase fica sozinha quando a frase seguinte já tem 5 palavras ("Pronto." | "E" | "agora vamos trocar a tela."); frase de uma palavra com menos de 0,3 s pode encostar no início da seguinte.
+- Legenda (casos raros, baixa prioridade): texto que termina numa palavra de ligação sozinha depois de pausa, com a linha anterior também terminando em ligação, sai "numa dos" | "as"; uma palavra que abre frase fica sozinha quando a frase seguinte já tem 5 palavras ("Pronto." | "E" | "agora vamos trocar a tela."); frase de uma palavra com menos de 0,3 s pode encostar no início da seguinte. No impacto (Inter Black 88, maiúsculas), uma palavra única muito longa passa da largura útil de ~870 px ("ELETRODOMÉSTICOS" ~951 px, já invade os 65 px laterais da Meta); a legenda não reduz o tamanho sozinha (a Space Grotesk 96 tinha o mesmo problema).
