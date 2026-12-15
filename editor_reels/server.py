@@ -80,7 +80,7 @@ O cortar devolve falas_montadas: as falas já no tempo do vídeo montado
 (palavra@segundo); use esses tempos, não os da transcrição, para marcar gancho,
 CTA, zooms e coberturas. Na legendar, prefira estilo="neogen" (padrão da marca);
 caixa, classico e impacto são as outras opções. Sem estilo sai a legenda simples.
-margem_inferior (só na base) sobe ou desce a legenda; o padrão é 712 px.
+margem_inferior (só na base) sobe ou desce a legenda; o padrão é 560 px; anúncio da Meta usa 712.
 A capa: fazer_capa devolve uma folha de contato com 4 candidatos; o frame limpo
 (capa-frame.png) serve para montar outras versões no canvas de design.
 """
@@ -317,10 +317,10 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         vídeo, dentro das áreas livres do 9:16. Grava previa-legenda-vN.mp4.
         correcoes troca palavras mal transcritas sem refazer os cortes.
         estilo (recomendado: neogen; sem estilo sai a legenda simples de antes):
-        - neogen: Space Grotesk 78, branco, contorno grafite, palavra falada em amarelo, entrada pop.
+        - neogen: Inter ExtraBold 76, branco, contorno grafite, palavra falada em amarelo, entrada pop.
         - caixa: Inter 64, branco sobre caixa azul da marca, palavra falada em amarelo, entrada fade.
         - classico: Inter SemiBold 62, branco, contorno preto e sombra, sem destaque nem animação.
-        - impacto: Space Grotesk 96 em maiúsculas, até 2 palavras por vez, palavra falada em amarelo, pop.
+        - impacto: Inter Black 88 em maiúsculas, até 2 palavras por vez, palavra falada em amarelo, pop.
         maiusculas e destacar_palavra, quando passados, valem por cima do estilo.
         gancho: {texto, destaque (uma palavra, em amarelo-sol), duracao (padrão 3 s)}: no alto,
         no começo, entra com pop e sai com fade. cta: {texto, inicio (padrão: os últimos 3 s)}:
@@ -328,10 +328,10 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         embaixo do CTA, com fade (pede cta). gancho, cta e logo são opcionais: o CTA nem sempre
         aparece. A legenda nunca cai em cima do gancho nem do CTA.
         margem_inferior (px, de 180 a 1300; só com posicao="base"): distância da legenda até a
-        base do quadro (MarginV). Padrão 712, logo acima dos botões do Instagram; abaixo de 712
-        a legenda entra na faixa dos botões, acima ela sobe. Sem CTA, vale no vídeo todo; com
-        margem acima de 712, as frases que caem no tempo do gancho ou do CTA voltam para 712,
-        embaixo deles.
+        base do quadro (MarginV). O padrão é 560 px; anúncio da Meta usa 712 (acima dos botões
+        do Instagram); abaixo disso a legenda entra na faixa dos botões. Sem CTA, vale no vídeo
+        todo; com margem acima de 712, as frases que caem no tempo do gancho ou do CTA voltam
+        para 560, embaixo deles.
         Depois rode fazer_capa e mostre a prévia e a capa juntas."""
         corr = [c.model_dump() for c in (correcoes or [])]
         g = textos.Gancho(**gancho.model_dump()) if gancho else None

@@ -2,9 +2,11 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
-# FFmpeg (com libx264 e libass para a legenda) e a fonte Inter.
+# FFmpeg (com libx264 e libass para a legenda). A Inter vem só de fontes/ (Inter 4.1: Bold,
+# SemiBold, ExtraBold e Black), instalada no fontconfig mais abaixo: sem o pacote fonts-inter,
+# que tem arquivos com os mesmos nomes e poderia ganhar na busca da libass.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg fonts-inter fontconfig \
+ && apt-get install -y --no-install-recommends ffmpeg fontconfig \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
