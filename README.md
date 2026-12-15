@@ -4,11 +4,13 @@ Servidor MCP remoto (Streamable HTTP) que edita os Reels da NeoGen a partir dos 
 
 ```
 bruto/ (takes) ─► transcrever ─► Claude escolhe os trechos ─► cortar ─► prévia (ok do Kali)
-   ─► aplicar_cor ─► prévia (ok do Kali) ─► tratar_audio (segue direto) ─► legendar ─► prévia (ok do Kali)
-   ─► exportar ─► 01.mp4 (+ 01-so-voz.mp4)
+   ─► aplicar_cor ─► prévia (ok do Kali)
+   ─► aplicar_efeitos (zoom e B-roll, segue direto) ─► tratar_audio (segue direto)
+   ─► legendar (com gancho, CTA e logo) ─► fazer_capa ─► prévia da legenda + capa (um ok só do Kali)
+   ─► exportar ─► 01.mp4 (+ 01-so-voz.mp4) e capa.png
 ```
 
-Cor e áudio são opcionais: sem eles o fluxo é o da fase 1 (cortar → legendar → exportar). Cada etapa trabalha em cima da última anterior que já rodou. Refazer uma etapa invalida as seguintes: o resultado traz `etapas_para_refazer` e um aviso, e as prévias dessas etapas vão para a lixeira.
+Cor, efeitos, áudio, textos e capa são opcionais: sem eles o fluxo é o da fase 1 (cortar → legendar → exportar), e sem os parâmetros novos cada ferramenta faz o mesmo de antes. Cada etapa trabalha em cima da última anterior que já rodou. Refazer uma etapa invalida as seguintes: o resultado traz `etapas_para_refazer` e um aviso, e as prévias dessas etapas vão para a lixeira. A capa entra na lista quando a imagem muda (`cortar`, `aplicar_cor` ou `aplicar_efeitos`); refazer o áudio ou a legenda não mexe nela.
 
 ## Ferramentas
 
@@ -17,9 +19,11 @@ Cor e áudio são opcionais: sem eles o fluxo é o da fase 1 (cortar → legenda
 | `transcrever(pasta_id)` | Transcreve os takes de `bruto/` com faster-whisper (pt-BR, tempo de cada palavra). Guarda em `_editor/transcricao.json` e não refaz take que não mudou. |
 | `cortar(pasta_id, trechos)` | Monta os trechos (arquivo, início, fim) na ordem, em 9:16 1080x1920. Tira pausas e vícios de fala ("é", "tipo", "né", "ãh") dentro dos trechos. Grava `previa-cortes-vN.mp4` (N sobe a cada corte; a anterior vai para a lixeira). `respiro_fim` (padrão 0.25 s) é a folga depois da última palavra de cada pedaço. Devolve `falas_montadas`: as falas no tempo do vídeo montado, no formato do `transcrever` (`[início–fim] texto` e embaixo `palavra@segundo`), também gravadas no campo `falas` de `_editor/montagem.json`. |
 | `aplicar_cor(pasta_id)` | Iguala os takes (exposição puxada para a mediana dos takes, no máximo ±20%; balanço de branco gray-world pela metade, no máximo ±8% por canal) e aplica o LUT neutro. `intensidade_lut` vai de 0 (só a correção) a 1. Grava `_editor/cor.mp4` e `previa-cor-vN.mp4` (720x1280). |
+| `aplicar_efeitos(pasta_id)` | Zoom de ênfase e B-roll numa passada só do FFmpeg, sobre o vídeo da cor (ou da montagem). `zooms`: `{inicio, fim, intensidade (1.05 a 1.4, padrão 1.15), tipo (seco ou suave), centro_x, centro_y (0 a 1, padrão o centro)}`; zooms sobrepostos são recusados. `coberturas`: `{arquivo, inicio_no_arquivo, inicio, duracao, modo (tela_cheia ou janela)}`, com arquivos da subpasta `broll/` da pasta do Reels (vídeo, ou foto PNG/JPG). Só a imagem muda; a voz é a da montagem. Grava `_editor/efeitos.mp4`, sem prévia. Detalhes em "Efeitos". |
 | `tratar_audio(pasta_id)` | Corta grave abaixo de 80 Hz, reduz ruído leve (`afftdn`) e nivela a voz em -14 LUFS e pico de -1.5 dBTP (`loudnorm` em duas passadas). Com `clima` (um dos 7 moods da seção Pasta Trilhas), põe uma trilha de `Trilhas/<clima>`: sorteada, ou a de nome `musica`. A trilha abaixa sozinha quando alguém fala (`sidechaincompress`) e volta entre as falas; `volume_trilha_db` (padrão -18) é o volume dela. Sem a pasta ou sem música, segue só com a voz e avisa. Se a voz medir abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado traz `volume_voz_antes_lufs: null`. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. |
-| `legendar(pasta_id)` | Legenda em frases curtas sincronizadas (sem terminar frase em artigo ou preposição e sem palavra sozinha), queimada no vídeo dentro das áreas livres (250 px topo, 340 px base, 60 px lados). `correcoes` troca palavra mal transcrita sem recortar. `estilo` escolhe uma predefinição (veja "Estilos de legenda"); sem `estilo`, sai a legenda simples de antes. Grava `previa-legenda-vN.mp4`. |
-| `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels a partir da etapa mais recente (legenda, áudio, cor ou montagem) e manda prévias e intermediários para a lixeira. Se `tratar_audio` rodou com `so_voz`, grava também `01-so-voz.mp4`: o mesmo vídeo, legenda incluída, só com a voz, para postar com um áudio em alta do app. |
+| `legendar(pasta_id)` | Legenda em frases curtas sincronizadas (sem terminar frase em artigo ou preposição e sem palavra sozinha), queimada no vídeo fora das áreas que a interface do Instagram cobre (269 px topo, 672 px base, 65 px lados; na base, termina em y=1208). `correcoes` troca palavra mal transcrita sem recortar. `estilo` escolhe uma predefinição (veja "Estilos de legenda"); sem `estilo`, sai a legenda simples de antes. `gancho`, `cta` e `logo` põem os textos animados e a logo na mesma passada (veja "Gancho, CTA e logo"). Grava `previa-legenda-vN.mp4`. |
+| `fazer_capa(pasta_id)` | Acha os frames nítidos do vídeo antes da legenda e grava a folha de contato `previa-capa-candidatos-vN.jpg` com 4 candidatos. Grava sempre `capa-frame.png` (o frame limpo, para o canvas de design) e, com `titulo`, `capa.png` com título e logo dentro da área 3:4. Mostrada junto com a prévia da legenda, numa parada só. Detalhes em "Capa". |
+| `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels a partir da etapa mais recente (legenda, áudio, efeitos, cor ou montagem) e manda prévias e intermediários para a lixeira. A `capa.png` fica. Se a capa foi pedida e ficou para refazer (uma etapa de imagem rodou de novo depois dela), o exportar grava o `01.mp4` mas não limpa, e avisa: rode `fazer_capa` e exporte de novo. Se `tratar_audio` rodou com `so_voz`, grava também `01-so-voz.mp4`: o mesmo vídeo, legenda incluída, só com a voz, para postar com um áudio em alta do app. |
 | `status(trabalho_id)` | Acompanha um trabalho. Toda ferramenta pesada espera até `esperar_segundos` e, se não terminar, devolve o id. |
 
 `pasta_id` aceita o id ou o link da pasta `NeoGen Posts/1 - A revisar/AAAA-MM-DD-reels-<slug>/`.
@@ -33,15 +37,21 @@ _editor/estado.json        etapas já feitas (fica)
 _editor/legenda.ass, .srt  legenda (fica)
 _editor/montado.mp4        intermediário (sai no exportar)
 _editor/cor.mp4            intermediário (sai no exportar)
+_editor/efeitos.mp4        intermediário (sai no exportar)
 _editor/audio.mp4          intermediário (sai no exportar)
 _editor/voz.m4a            voz tratada, só com so_voz (sai no exportar)
 _editor/legendado.mp4      intermediário (sai no exportar)
 previa-cortes-vN.mp4       revisão (sai no exportar)
 previa-cor-vN.mp4          revisão (sai no exportar)
 previa-legenda-vN.mp4      revisão (sai no exportar)
+previa-capa-candidatos-vN.jpg  folha de contato da capa (sai no exportar)
+capa-frame.png             frame escolhido, limpo, para o canvas de design (fica)
+capa.png                   capa com título e logo (fica)
 01.mp4                     final, que o aprovar-neogen e o publicador usam
 01-so-voz.mp4              mesmo vídeo só com a voz (só com so_voz)
 ```
+
+A pasta do Reels pode ter também `broll/`, com as imagens de cobertura que o Kali põe lá. O `transcrever` só lê `bruto/`.
 
 ## Proteção
 
@@ -86,9 +96,42 @@ A lista fica em `CLIMAS`, em `editor_reels/config.py`: o enum do parâmetro, a v
 
 Sem `estilo`, a legenda é a de antes: texto cimento `#FCFAF6`, contorno ink `#1B1A18`, destaque primary `#1F4FC8` (só com `destacar_palavra`), que mudam pelas variáveis `LEGENDA_COR_*`.
 
+## Áreas que a interface do Instagram cobre
+
+A legenda e os elementos novos (gancho, CTA, logo, janela de B-roll) seguem o guia de anúncios da Meta, a medida mais rígida entre as fontes de 2026: 14% do topo, 35% da base e 6% de cada lado, ou seja 269, 672 e 65 px em 1080x1920. Os botões da direita sobem até a linha dos 35%. As medidas para Reels orgânicos (por exemplo topo 210, base 310, direita 84 px) são mais folgadas e variam de fonte para fonte. Até a versão 0.3.1 a legenda usava 250 px no topo, 340 na base e 60 nos lados, e na base ficava dentro da faixa dos botões; desde a 0.3.2 ela sobe para a zona segura (MarginV 712: termina em y=1208).
+
+## Efeitos
+
+`aplicar_efeitos` roda depois da cor e antes do áudio, numa passada só do FFmpeg (`editor_reels/fases/efeitos.py`).
+
+- **Zoom**: o vídeo é dividido por número de quadro (`trim`) e remontado com `concat`, só a imagem; os trechos sem zoom passam direto e o áudio é copiado, então o tempo das palavras não muda. No trecho com zoom, o quadro é ampliado 2x antes do `zoompan` (o `zoompan` arredonda a posição para pixel inteiro, e sem a folga o zoom suave treme). `seco` é o quadro aproximado do começo ao fim do trecho; `suave` aproxima e volta em 9 quadros (0,3 s) com easing. `centro_x`/`centro_y` escolhem o ponto, preso à borda do quadro.
+- **B-roll**: cada arquivo de `broll/` entra só com o pedaço usado e vai por cima (`overlay`) no intervalo pedido. `tela_cheia` usa o mesmo enquadramento do `cortar` (preencher); `janela` é um quadro de até 900x600 com borda branca de 6 px, centralizado a partir do y=300. Foto vai de 100% a 108% durante a cobertura. Se a cor rodou, o B-roll recebe a mesma correção (exposição em direção à luma do vídeo já corrigido, no máximo ±20%, e balanço de branco suave) e o mesmo LUT na mesma intensidade; sem cor, entra como está.
+- Erros claros: arquivo que não está em `broll/` (a mensagem lista o que tem lá), trecho que passa do fim do vídeo ou do arquivo, zooms ou coberturas sobrepostos. Zoom embaixo de um B-roll em tela cheia passa, com aviso.
+
+## Gancho, CTA e logo
+
+Parâmetros do `legendar`, no mesmo `.ass` da legenda e na mesma passada do FFmpeg (libass + `overlay` da logo), em `editor_reels/textos.py`.
+
+- `gancho`: `{texto, destaque, duracao (padrão 3 s)}`. No alto da área segura (a partir do y=300), Space Grotesk Bold 100, branco com contorno grafite e sombra suave, a palavra de `destaque` em amarelo-sol. Entra com pop (80% → 100% em 150 ms) e sai com fade de 250 ms.
+- `cta`: `{texto, inicio}`. Mesmo estilo, no centro da zona segura (base do texto em y=740), até o fim do vídeo. Sem `inicio`, entra nos últimos 3 s (nunca antes do fim do gancho). Só texto: nada de caixa ou cara de botão.
+- `logo=True`: a logo branca horizontal (`marca/neogen-logo-horizontal-branco.png`), 480 px, centralizada logo abaixo do CTA (y=790), acima da legenda de base, entrando com fade de 0,4 s. Pede `cta`. Sem marca d'água no vídeo todo.
+- A legenda nunca cai em cima dos textos: com `posicao=topo` durante o gancho, ou `posicao=centro` durante o CTA, só aquelas frases descem para a base. Na base (o padrão) não há conflito.
+- Gancho e CTA sobrepostos (vídeo muito curto, ou `inicio` cedo demais) dão erro.
+
+## Capa
+
+`fazer_capa` (`editor_reels/fases/capa.py`) usa o vídeo antes da legenda (efeitos, cor ou montagem).
+
+1. Frames a 4 por segundo, em 270x480 e cinza. Nitidez = variância do Laplaciano, em numpy (sem OpenCV). Frames abaixo de metade da mediana de nitidez são descartados como borrados. O vídeo, sem 0,3 s em cada ponta, é dividido em 4 faixas, e o frame mais nítido de cada uma vira candidato; faixa toda borrada é completada com o frame nítido mais distante dos já escolhidos.
+2. A folha de contato `previa-capa-candidatos-vN.jpg` mostra os 4, com o número e o segundo de cada um.
+3. `momento` escolhe o segundo; sem ele, vai o candidato mais nítido. `capa-frame.png` é esse frame limpo, 1080x1920, para o Claude montar outras versões no canvas de design.
+4. Com `titulo` (até 5 palavras; `destaque` é uma palavra dele, em amarelo-sol), `capa.png` sai desenhada com o Pillow: título em Space Grotesk com contorno grafite e sombra, degradê escuro suave atrás, logo pequena (260 px, `logo=True`, o padrão). Tudo dentro da área 3:4 do centro (1080x1440, y de 240 a 1680), porque o grid do perfil corta o 9:16; fora dela a capa é igual ao frame. Sem a logo em `marca/`, a capa sai sem logo e avisa.
+
 ## Cores e fontes da marca
 
-Num lugar só, `editor_reels/marca.py`, para a legenda e os textos e gráficos das próximas sessões: azul da logo `#1F4FC8`, amarelo-sol `#FFC93C`, grafite `#1B1A18`, cimento `#FCFAF6`. As fontes ficam em `fontes/` (Space Grotesk Bold, Inter Bold e Inter SemiBold), passadas para a libass por `fontsdir`; a legenda não depende de fonte do sistema.
+Num lugar só, `editor_reels/marca.py`, para a legenda, os textos, a capa e os gráficos: azul da logo `#1F4FC8`, amarelo-sol `#FFC93C`, grafite `#1B1A18`, cimento `#FCFAF6`. As fontes ficam em `fontes/` (Space Grotesk Bold, Inter Bold e Inter SemiBold), passadas para a libass por `fontsdir` e para o Pillow pelo caminho do arquivo; a legenda não depende de fonte do sistema.
+
+As logos ficam em `marca/`: os SVGs que o Kali mandou (horizontal, empilhada e símbolo, nas versões colorida, branco com bolinha azul, branco com bolinha grafite e mono) e um PNG de cada, com fundo transparente, convertido com `inkscape <arquivo>.svg --export-type=png --export-width=1200`. Vídeo e capa usam `neogen-logo-horizontal-branco.png` (a bolinha grafite some sobre vídeo escuro). O nome fica em `marca.LOGO_BRANCA_HORIZONTAL`.
 
 ## Tempo das palavras no vídeo montado
 
@@ -185,11 +228,13 @@ O código já tem o lugar delas (`editor_reels/fases/`). Cada etapa grava um MP4
 
 - Fase 2 (pronta): `fases/cor.py` e `fases/audio.py`, entre montagem e legenda.
 - Fase 3, sessão 1 (pronta): estilos de legenda e tempo das palavras no vídeo montado.
-- Fase 3, próximas sessões: textos e logo, zoom e B-roll, capa (sessão 2); gráficos animados (sessão 3).
+- Fase 3, sessão 2 (pronta): `fases/efeitos.py` (zoom e B-roll, entre a cor e o áudio), `textos.py` (gancho, CTA e logo dentro da legenda) e `fases/capa.py` (capa, fora da ordem de vídeo, em `estado["capa"]`).
+- Fase 3, sessão 3: gráficos animados.
 
 ## Licenças
 
 - faster-whisper: MIT. FastMCP: Apache 2.0. google-api-python-client e google-auth: Apache 2.0. uvicorn: BSD.
+- Pillow (capa): MIT-CMU (HPND). numpy (cor, efeitos, capa): BSD.
 - FFmpeg do Debian (com libx264, GPL): usado como programa separado num servidor privado, sem distribuição.
 - Space Grotesk e Inter (em `fontes/`): SIL Open Font License, textos em `fontes/OFL-SpaceGrotesk.txt` e `fontes/OFL-Inter.txt` (Inter 4.1, de github.com/rsms/inter). O pacote `fonts-inter` continua no Dockerfile, mas a legenda usa os arquivos de `fontes/`.
 - Nenhum trecho do OpenShorts foi copiado; ele serviu só de referência de arquitetura. Fora do projeto: WhisperX (pede GPU) e YOLOv8 (AGPL).

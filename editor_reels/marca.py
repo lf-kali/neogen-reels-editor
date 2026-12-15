@@ -14,3 +14,10 @@ PRETO = "#000000"
 FONTE_TITULO = "Space Grotesk"  # fontes/SpaceGrotesk-Bold.ttf
 FONTE_TEXTO = "Inter"  # fontes/Inter-Bold.ttf
 FONTE_TEXTO_SEMINEGRITO = "Inter SemiBold"  # fontes/Inter-SemiBold.ttf
+ARQUIVO_FONTE_TITULO = "SpaceGrotesk-Bold.ttf"  # para o Pillow (capa)
+
+# Logos em marca/ (raiz do repositório): os SVGs que o Kali mandou e um PNG de cada, com fundo
+# transparente (convertidos com o Inkscape, 1200 px de largura). Não desenhar nem gerar logo.
+# No fechamento do vídeo e na capa vai a horizontal branca com a bolinha azul: a versão
+# "branco-grafite" tem a bolinha grafite, que some sobre vídeo escuro.
+LOGO_BRANCA_HORIZONTAL = "neogen-logo-horizontal-branco.png"

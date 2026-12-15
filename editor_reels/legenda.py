@@ -1,7 +1,8 @@
 """Legenda em frases curtas, sincronizada pelas palavras, queimada com libass.
 
-Respeita as áreas livres do 9:16: 250 px do topo, 340 px da base e 60 px de
-cada lado (direcao-arte-neogen / reels-neogen).
+Respeita as áreas que a interface do Instagram cobre no Reels, pelo guia de anúncios da
+Meta (14% do topo, 35% da base e 6% de cada lado): 269 px do topo, 672 px da base e 65 px
+de cada lado, mais FOLGA. Na base, a legenda termina em y=1208, acima dos botões da direita.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from . import video
 from .config import Legenda
 from .estilos_legenda import DESTAQUE_PADRAO, ESTILOS, NOMES, EstiloLegenda
 
-TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE = 250, 340, 60
+TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE = 269, 672, 65  # Meta, em 1080x1920 (antes 250, 340, 60)
 FOLGA = 40  # distância extra da área livre
 # Artigos, preposições, contrações e conjunções: a frase não termina nelas.
 PALAVRAS_LIGACAO = {
@@ -379,15 +380,22 @@ def gerar_srt(lista: list[dict]) -> str:
     return "\n".join(blocos)
 
 
-def queimar(origem: Path, ass: Path, destino: Path, pasta_fontes: Path) -> None:
-    """Queima a legenda. Roda na pasta do .ass para não precisar escapar caminhos."""
+def queimar(origem: Path, ass: Path, destino: Path, pasta_fontes: Path,
+            logo: tuple[list[str], str] | None = None) -> None:
+    """Queima a legenda. Roda na pasta do .ass para não precisar escapar caminhos.
+    `logo` = (argumentos de entrada da logo, filtro que leva [sub] + [1:v] a [v]), na mesma passada."""
     filtro = f"subtitles=filename={ass.name}"
     if pasta_fontes.is_dir():
         filtro += f":fontsdir={pasta_fontes.resolve()}"
+    if logo is None:
+        entradas, grafo = [], ["-vf", filtro]
+    else:
+        entradas = logo[0]
+        grafo = ["-filter_complex", f"[0:v]{filtro}[sub];{logo[1]}", "-map", "[v]", "-map", "0:a?"]
     video.rodar(
         [
-            "-i", str(origem.resolve()),
-            "-vf", filtro,
+            "-i", str(origem.resolve()), *entradas,
+            *grafo,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
             "-c:a", "copy",
             "-movflags", "+faststart",

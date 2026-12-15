@@ -5,3 +5,7 @@ av==18.1.1
 google-api-python-client==2.204.1
 google-auth==2.63.5
 uvicorn==0.56.0
+# Capa (desenho do título e da folha de contato). Licença MIT-CMU (HPND).
+pillow==13.0.0
+# Já vinha pelo faster-whisper; fixado porque cor, efeitos e capa usam direto. BSD.
+numpy==2.5.5
