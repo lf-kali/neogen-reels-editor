@@ -34,7 +34,7 @@ def test_ass_usa_cores_e_areas_livres():
     assert campos[3] == "&H00F6FAFC"  # #FCFAF6 em BGR
     assert campos[5] == "&H00181A1B"  # #1B1A18
     margem_l, margem_r, margem_v = int(campos[19]), int(campos[20]), int(campos[21])
-    assert margem_l >= 60 and margem_r >= 60 and margem_v >= 340
+    assert margem_l >= 65 and margem_r >= 65 and margem_v >= 672  # áreas da Meta
     assert "PlayResY: 1920" in ass
 
 
@@ -319,7 +319,7 @@ def test_parametros_explicitos_valem_por_cima_do_estilo():
     assert len(com) == 3 and legenda._cor_tag(estilos_legenda.DESTAQUE_PADRAO) in com[0]
     topo = legenda.gerar_ass(fr, Legenda(), posicao="topo", estilo="neogen")
     campos = next(l for l in topo.splitlines() if l.startswith("Style:")).split(",")
-    assert campos[18] == "8" and int(campos[21]) >= 250
+    assert campos[18] == "8" and int(campos[21]) >= 269
 
 
 def test_estilo_desconhecido_da_erro():
@@ -329,10 +329,10 @@ def test_estilo_desconhecido_da_erro():
 
 def test_estilos_respeitam_areas_livres():
     for estilo in estilos_legenda.NOMES:
-        for posicao, minimo in (("base", 340), ("topo", 250)):
+        for posicao, minimo in (("base", 672), ("topo", 269)):
             ass = legenda.gerar_ass([], Legenda(), posicao=posicao, estilo=estilo)
             campos = next(l for l in ass.splitlines() if l.startswith("Style:")).split(",")
-            assert int(campos[19]) >= 60 and int(campos[20]) >= 60 and int(campos[21]) >= minimo
+            assert int(campos[19]) >= 65 and int(campos[20]) >= 65 and int(campos[21]) >= minimo
 
 
 def test_caixa_sai_inteira_numa_camada_de_baixo():

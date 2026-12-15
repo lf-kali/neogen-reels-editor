@@ -83,6 +83,8 @@ class Config:
     # Processamento
     pasta_trabalho: Path = Path("/tmp/editor-reels")
     pasta_fontes: Path = Path(__file__).resolve().parent.parent / "fontes"
+    # Logos da marca (PNG transparente), usadas no fechamento do vídeo e na capa.
+    pasta_marca: Path = Path(__file__).resolve().parent.parent / "marca"
     whisper_modelo: str = "small"
     whisper_pasta: str = ""
     whisper_threads: int = 2
@@ -121,6 +123,7 @@ def carregar() -> Config:
         trilhas_pasta_id=_env("TRILHAS_PASTA_ID"),
         pasta_trabalho=Path(_env("PASTA_TRABALHO", "/tmp/editor-reels")),
         pasta_fontes=Path(_env("PASTA_FONTES", str(Config.pasta_fontes))),
+        pasta_marca=Path(_env("PASTA_MARCA", str(Config.pasta_marca))),
         whisper_modelo=_env("WHISPER_MODELO", "small"),
         whisper_pasta=_env("WHISPER_PASTA"),
         whisper_threads=_env_int("WHISPER_THREADS", 2),

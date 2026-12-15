@@ -24,8 +24,9 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import __version__, auth, cortes, pastas, pipeline
+from . import __version__, auth, cortes, pastas, pipeline, textos
 from .config import CLIMAS, Config, carregar
+from .fases import efeitos
 from .trabalhos import Gerente
 from .transcricao import Transcritor
 
@@ -59,20 +60,28 @@ LIMITE_ABRIR = 20.0  # tempo mínimo que um pedido dá ao Drive para abrir a pas
 INTERVALO_ESPERA = 0.25  # de quanto em quanto tempo a espera olha o estado do trabalho
 
 INSTRUCOES = """\
-Editor de Reels da NeoGen. Fluxo: transcrever -> (você escolhe os trechos lendo a
-transcrição) -> cortar -> o Kali aprova a prévia -> aplicar_cor -> o Kali aprova a
-prévia -> tratar_audio (sem prévia, segue direto) -> legendar -> o Kali aprova a
-prévia -> exportar (grava 01.mp4 na pasta do Reels). Sempre mostre o link da
-prévia e espere o ok antes de seguir. Cor e áudio são opcionais. Refazer uma
-etapa invalida as seguintes: se o resultado trouxer etapas_para_refazer, rode
-essas etapas de novo, na ordem. Se uma ferramenta devolver estado
-"rodando" ou "na_fila", chame status com o trabalho_id até ficar "concluido".
-pasta_id é o id (ou o link) da pasta do Reels em NeoGen Posts/1 - A revisar,
-que tem a subpasta bruto/ com os takes.
+Editor de Reels da NeoGen. Fluxo:
+1. transcrever -> (você escolhe os trechos lendo a transcrição) -> cortar -> o Kali
+   aprova a prévia.
+2. aplicar_cor -> o Kali aprova a prévia.
+3. aplicar_efeitos (zoom de ênfase e B-roll de broll/; sem prévia, segue direto).
+4. tratar_audio (sem prévia, segue direto).
+5. legendar, com gancho, cta e logo -> fazer_capa -> mostre a prévia da legenda e a
+   capa juntas, numa parada só, e espere o ok.
+6. exportar (grava 01.mp4 na pasta do Reels; a capa.png fica).
+Sempre mostre o link da prévia e espere o ok antes de seguir. Cor, efeitos, áudio,
+textos e capa são opcionais. Refazer uma etapa invalida as seguintes: se o
+resultado trouxer etapas_para_refazer, rode essas etapas de novo, na ordem (a capa
+entra na lista quando a imagem muda). Se uma ferramenta devolver estado "rodando"
+ou "na_fila", chame status com o trabalho_id até ficar "concluido".
+pasta_id é o id (ou o link) da pasta do Reels em NeoGen Posts/1 - A revisar, que
+tem a subpasta bruto/ com os takes (e broll/ com imagens de cobertura, se houver).
 O cortar devolve falas_montadas: as falas já no tempo do vídeo montado
 (palavra@segundo); use esses tempos, não os da transcrição, para marcar gancho,
-CTA e ênfases. Na legendar, prefira estilo="neogen" (padrão da marca); caixa,
-classico e impacto são as outras opções. Sem estilo sai a legenda simples antiga.
+CTA, zooms e coberturas. Na legendar, prefira estilo="neogen" (padrão da marca);
+caixa, classico e impacto são as outras opções. Sem estilo sai a legenda simples.
+A capa: fazer_capa devolve uma folha de contato com 4 candidatos; o frame limpo
+(capa-frame.png) serve para montar outras versões no canvas de design.
 """
 
 
@@ -85,6 +94,34 @@ class TrechoIn(BaseModel):
 class CorrecaoIn(BaseModel):
     de: str = Field(description="Palavra como saiu na transcrição")
     para: str = Field(description="Como deve aparecer na legenda (vazio apaga a palavra)")
+
+
+class ZoomIn(BaseModel):
+    inicio: float = Field(ge=0, description="Segundo de início no vídeo montado")
+    fim: float = Field(gt=0, description="Segundo de fim no vídeo montado")
+    intensidade: float = Field(1.15, ge=1.05, le=1.4, description="Quanto aproxima (1.15 = 15%)")
+    tipo: Literal["seco", "suave"] = Field("suave", description="seco: corte direto; suave: aproxima em ~0,3 s")
+    centro_x: float = Field(0.5, ge=0, le=1, description="Centro do zoom na horizontal (0 = esquerda)")
+    centro_y: float = Field(0.5, ge=0, le=1, description="Centro do zoom na vertical (0 = topo)")
+
+
+class CoberturaIn(BaseModel):
+    arquivo: str = Field(description="Nome do arquivo em broll/ (vídeo, ou foto PNG/JPG)")
+    inicio_no_arquivo: float = Field(0, ge=0, description="De que segundo do arquivo começa (foto: ignorado)")
+    inicio: float = Field(ge=0, description="Segundo do vídeo montado em que a cobertura entra")
+    duracao: float = Field(gt=0, description="Quantos segundos fica")
+    modo: Literal["tela_cheia", "janela"] = Field("tela_cheia", description="janela: quadro menor no terço de cima")
+
+
+class GanchoIn(BaseModel):
+    texto: str = Field(description="Texto do gancho, curto")
+    destaque: str | None = Field(None, description="Uma palavra do texto, que sai em amarelo-sol")
+    duracao: float = Field(3.0, gt=0, le=10, description="Segundos na tela, a partir do começo")
+
+
+class CtaIn(BaseModel):
+    texto: str = Field(description="Texto do CTA (só texto, sem cara de botão)")
+    inicio: float | None = Field(None, ge=0, description="Segundo em que entra; padrão: os últimos 3 s")
 
 
 class RegistrarListaDeFerramentas(Middleware):
@@ -223,6 +260,27 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
             "aplicar_cor", pasta_id,
             lambda pasta, prog: pipeline.aplicar_cor(cfg, pasta, prog, intensidade_lut), esperar_segundos)
 
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def aplicar_efeitos(
+        pasta_id: str,
+        zooms: Annotated[list[ZoomIn], Field(max_length=30)] | None = None,
+        coberturas: Annotated[list[CoberturaIn], Field(max_length=15)] | None = None,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Zoom de ênfase e B-roll numa passada só, sobre o vídeo da cor (ou da montagem).
+        Grava _editor/efeitos.mp4, sem prévia (os efeitos aparecem na prévia da legenda).
+        Use os tempos de falas_montadas.
+        zooms: {inicio, fim, intensidade 1.05 a 1.4 (padrão 1.15), tipo seco ou suave,
+        centro_x e centro_y de 0 a 1 (padrão o centro)}. Zooms não podem se sobrepor.
+        coberturas: {arquivo em broll/, inicio_no_arquivo, inicio, duracao, modo tela_cheia ou
+        janela}. Só a imagem muda; a voz continua a da montagem. Foto ganha um zoom lento.
+        O B-roll recebe a mesma correção de cor e o mesmo LUT do aplicar_cor."""
+        zs = [efeitos.Zoom(**z.model_dump()) for z in (zooms or [])]
+        cs = [efeitos.Cobertura(**c.model_dump()) for c in (coberturas or [])]
+        return await iniciar_e_esperar(
+            "aplicar_efeitos", pasta_id,
+            lambda pasta, prog: pipeline.aplicar_efeitos(cfg, pasta, prog, zs, cs), esperar_segundos)
+
     @mcp.tool(description=DESCRICAO_TRATAR_AUDIO, annotations={"readOnlyHint": False, "openWorldHint": True})
     async def tratar_audio(
         pasta_id: str,
@@ -247,6 +305,9 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         maiusculas: bool | None = None,
         destacar_palavra: bool | None = None,
         estilo: Literal["neogen", "caixa", "classico", "impacto"] | None = None,
+        gancho: GanchoIn | None = None,
+        cta: CtaIn | None = None,
+        logo: bool = False,
         esperar_segundos: float = 50,
     ) -> dict:
         """Gera a legenda do vídeo montado em frases curtas sincronizadas e queima no
@@ -257,20 +318,49 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         - caixa: Inter 64, branco sobre caixa azul da marca, palavra falada em amarelo, entrada fade.
         - classico: Inter SemiBold 62, branco, contorno preto e sombra, sem destaque nem animação.
         - impacto: Space Grotesk 96 em maiúsculas, até 2 palavras por vez, palavra falada em amarelo, pop.
-        maiusculas e destacar_palavra, quando passados, valem por cima do estilo."""
+        maiusculas e destacar_palavra, quando passados, valem por cima do estilo.
+        gancho: {texto, destaque (uma palavra, em amarelo-sol), duracao (padrão 3 s)}: no alto,
+        no começo, entra com pop e sai com fade. cta: {texto, inicio (padrão: os últimos 3 s)}:
+        mesmo estilo, no meio do quadro, até o fim; só texto. logo=True põe a logo branca
+        embaixo do CTA, com fade (pede cta). A legenda nunca cai em cima do gancho nem do CTA.
+        Depois rode fazer_capa e mostre a prévia e a capa juntas."""
         corr = [c.model_dump() for c in (correcoes or [])]
+        g = textos.Gancho(**gancho.model_dump()) if gancho else None
+        c = textos.Cta(**cta.model_dump()) if cta else None
         return await iniciar_e_esperar(
             "legendar", pasta_id,
             lambda pasta, prog: pipeline.legendar(cfg, pasta, prog, corr, posicao, maiusculas, destacar_palavra,
-                                                  estilo),
+                                                  estilo, g, c, logo),
+            esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def fazer_capa(
+        pasta_id: str,
+        momento: Annotated[float, Field(ge=0)] | None = None,
+        titulo: str | None = None,
+        destaque: str | None = None,
+        logo: bool = True,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Capa do Reels a partir do vídeo antes da legenda (efeitos, cor ou montagem).
+        Acha os frames nítidos e grava a folha de contato previa-capa-candidatos-vN.jpg com 4
+        candidatos e o segundo de cada um. momento escolhe o segundo (sem ele, o mais nítido).
+        Grava sempre capa-frame.png (1080x1920, frame limpo, para o canvas de design) e, com
+        titulo (até 5 palavras; destaque = uma palavra dele, em amarelo-sol), capa.png com o
+        título e a logo pequena (logo=True) dentro da área 3:4 do centro, que o grid do perfil
+        mostra. Mostre a capa junto com a prévia da legenda, numa parada só."""
+        return await iniciar_e_esperar(
+            "fazer_capa", pasta_id,
+            lambda pasta, prog: pipeline.fazer_capa(cfg, pasta, prog, momento, titulo, destaque, logo),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def exportar(pasta_id: str, limpar: bool = True, esperar_segundos: float = 50) -> dict:
         """Gera o 01.mp4 final (H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB) na pasta
-        do Reels, a partir da etapa mais recente (legenda, áudio, cor ou montagem). Se
-        tratar_audio rodou com so_voz, grava também 01-so-voz.mp4. Com limpar=True, manda
-        as prévias e os vídeos intermediários para a lixeira."""
+        do Reels, a partir da etapa mais recente (legenda, áudio, efeitos, cor ou montagem). Se
+        tratar_audio rodou com so_voz, grava também 01-so-voz.mp4. A capa.png fica. Com
+        limpar=True, manda as prévias e os vídeos intermediários para a lixeira, menos quando
+        a capa ficou para refazer (aí avisa: rode fazer_capa e exporte de novo)."""
         return await iniciar_e_esperar(
             "exportar", pasta_id,
             lambda pasta, prog: pipeline.exportar_final(cfg, pasta, prog, limpar), esperar_segundos)

@@ -94,9 +94,9 @@ def test_legenda_aparece_no_video(ambiente):
     pipeline.legendar(cfg, pasta, lambda _: None)
 
     def faixa(arquivo):
-        # Faixa logo acima dos 340 px livres da base, em t=1 s (quando há fala).
+        # Faixa logo acima dos 672 px que a interface cobre na base, em t=1 s (quando há fala).
         r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(arquivo), "-frames:v", "1",
-                            "-vf", "crop=1080:300:0:1280,format=gray", "-f", "rawvideo", "-"],
+                            "-vf", "crop=1080:300:0:948,format=gray", "-f", "rawvideo", "-"],
                            capture_output=True, check=True)
         return r.stdout
 
@@ -106,12 +106,12 @@ def test_legenda_aparece_no_video(ambiente):
 
     def base_livre(arquivo):
         r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(arquivo), "-frames:v", "1",
-                            "-vf", "crop=1080:340:0:1580,format=gray", "-f", "rawvideo", "-"],
+                            "-vf", "crop=1080:672:0:1248,format=gray", "-f", "rawvideo", "-"],
                            capture_output=True, check=True)
         return r.stdout
 
     a, b = base_livre(dir_pasta / "_editor" / "montado.mp4"), base_livre(dir_pasta / "_editor" / "legendado.mp4")
-    assert sum(1 for x, y in zip(a, b) if abs(x - y) > 40) < 200  # nada de legenda nos 340 px da base
+    assert sum(1 for x, y in zip(a, b) if abs(x - y) > 40) < 200  # nada de legenda nos 672 px da base
 
 
 def test_ajustar_e_take_sem_audio(ambiente, tmp_path):
@@ -155,8 +155,8 @@ def test_cada_estilo_queima_legenda_fora_da_base_livre(ambiente, estilo):
         return res.stdout
 
     montado, legendado = dir_pasta / "_editor" / "montado.mp4", dir_pasta / "_editor" / "legendado.mp4"
-    faixa = sum(1 for x, y in zip(recorte(montado, 1180, 400), recorte(legendado, 1180, 400)) if abs(x - y) > 40)
-    base = sum(1 for x, y in zip(recorte(montado, 1580, 340), recorte(legendado, 1580, 340)) if abs(x - y) > 40)
+    faixa = sum(1 for x, y in zip(recorte(montado, 848, 400), recorte(legendado, 848, 400)) if abs(x - y) > 40)
+    base = sum(1 for x, y in zip(recorte(montado, 1248, 672), recorte(legendado, 1248, 672)) if abs(x - y) > 40)
     assert faixa > 2000 and base < 200
     estado = json.loads((dir_pasta / "_editor" / "estado.json").read_text("utf-8"))
     assert estado["etapas"]["legenda"]["estilo"] == estilo

@@ -21,10 +21,11 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.3.1"  # 0.3.1: moods novos no enum de clima
+            assert c.server_info.version == __version__ == "0.3.2"  # 0.3.2: efeitos, textos e capa
             nomes = sorted(t.name for t in await c.list_tools())
-            assert nomes == ["aplicar_cor", "cortar", "exportar", "legendar", "status", "transcrever",
-                             "tratar_audio"]
+            assert nomes == ["aplicar_cor", "aplicar_efeitos", "cortar", "exportar", "fazer_capa", "legendar",
+                             "status", "transcrever", "tratar_audio"]
+            assert "fazer_capa" in mcp.instructions and "uma parada só" in mcp.instructions
             legendar = next(t for t in await c.list_tools() if t.name == "legendar")
             opcoes = legendar.input_schema["properties"]["estilo"]["anyOf"][0]["enum"]
             assert tuple(opcoes) == estilos_legenda.NOMES  # o app vê as opções no schema
@@ -57,6 +58,15 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             res = await c.call_tool("aplicar_cor", {"pasta_id": dir_pasta.name, "intensidade_lut": 2},
                                     raise_on_error=False)
             assert res.is_error  # fora de 0 a 1
+            r = _dados(await c.call_tool("aplicar_efeitos", {
+                "pasta_id": dir_pasta.name, "esperar_segundos": 120,
+                "zooms": [{"inicio": 1.0, "fim": 2.0, "tipo": "seco"}]}))
+            assert r["estado"] == "concluido", r
+            assert r["resultado"]["zooms"] == 1
+            res = await c.call_tool("aplicar_efeitos", {"pasta_id": dir_pasta.name,
+                                                        "zooms": [{"inicio": 1, "fim": 2, "intensidade": 2}]},
+                                    raise_on_error=False)
+            assert res.is_error  # intensidade fora de 1.05 a 1.4
             r = _dados(await c.call_tool("tratar_audio", {"pasta_id": dir_pasta.name, "esperar_segundos": 120,
                                                           "clima": "animada", "so_voz": True}))
             assert r["estado"] == "concluido", r
@@ -71,6 +81,16 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             assert ",3,14,0,2," in (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
             res = await c.call_tool("legendar", {"pasta_id": dir_pasta.name, "estilo": "neon"}, raise_on_error=False)
             assert res.is_error  # fora do enum
+            r = _dados(await c.call_tool("legendar", {
+                "pasta_id": dir_pasta.name, "esperar_segundos": 120, "estilo": "neogen",
+                "gancho": {"texto": "Bateria no fim?", "destaque": "fim", "duracao": 2},
+                "cta": {"texto": "Chama no WhatsApp"}, "logo": True}))
+            assert r["estado"] == "concluido", r
+            assert set(r["resultado"]["textos"]) == {"gancho", "cta"}
+            r = _dados(await c.call_tool("fazer_capa", {"pasta_id": dir_pasta.name, "esperar_segundos": 120,
+                                                        "titulo": "Bateria no fim", "destaque": "fim"}))
+            assert r["estado"] == "concluido", r
+            assert r["resultado"]["folha_de_contato"].endswith("previa-capa-candidatos-v1.jpg")
             r = _dados(await c.call_tool("exportar", {"pasta_id": dir_pasta.name, "esperar_segundos": 120}))
             assert r["estado"] == "concluido", r
             assert r["resultado"]["tamanho_mb"] < 50
@@ -83,6 +103,8 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     asyncio.run(rodar())
     assert (dir_pasta / "01.mp4").is_file()
+    assert (dir_pasta / "capa.png").is_file() and (dir_pasta / "capa-frame.png").is_file()
+    assert not list(dir_pasta.glob("previa-*"))  # a folha de contato saiu na limpeza
 
 
 def test_link_do_drive_vira_id():
@@ -160,5 +182,5 @@ def test_tools_list_vai_para_o_log(ambiente, caplog):
 
     with caplog.at_level(logging.INFO, logger="editor_reels"):
         asyncio.run(listar())
-    assert any("tools/list: 7 ferramentas" in r.getMessage() and "aplicar_cor" in r.getMessage()
+    assert any("tools/list: 9 ferramentas" in r.getMessage() and "aplicar_cor" in r.getMessage()
                for r in caplog.records)

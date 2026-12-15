@@ -143,17 +143,20 @@ def calcular_ganhos(medias: dict[str, tuple[float, float, float]]) -> dict[str, 
         return {}
     lumas = {a: max(_luma(rgb), 1.0) for a, rgb in medias.items()}
     alvo = min(LUMA_FAIXA[1], max(LUMA_FAIXA[0], statistics.median(lumas.values())))
-    ganhos = {}
-    for arquivo, rgb in medias.items():
-        y = lumas[arquivo]
-        branco = [_limitar(1 + BRANCO_FORCA * (y / max(c, 1.0) - 1), 1.0, BRANCO_MAX) for c in rgb]
-        # O balanço de branco não mexe na luma; quem mexe é a exposição.
-        branco = [k * y / max(_luma([c * k for c, k in zip(rgb, branco)]), 1.0) for k in branco]
-        exposicao = _limitar(alvo / y, 1.0, EXPOSICAO_MAX)
-        teto = (1 + EXPOSICAO_MAX) * (1 + BRANCO_MAX)
-        piso = (1 - EXPOSICAO_MAX) * (1 - BRANCO_MAX)
-        ganhos[arquivo] = tuple(round(min(teto, max(piso, k * exposicao)), 4) for k in branco)
-    return ganhos
+    return {arquivo: ganho(rgb, alvo) for arquivo, rgb in medias.items()}
+
+
+def ganho(rgb: tuple[float, float, float], alvo: float) -> tuple[float, float, float]:
+    """Ganho por canal de um take: balanço de branco suave e exposição puxada para a luma `alvo`.
+    Também usado no B-roll (fases/efeitos.py), com o alvo na luma do vídeo já corrigido."""
+    y = max(_luma(rgb), 1.0)
+    branco = [_limitar(1 + BRANCO_FORCA * (y / max(c, 1.0) - 1), 1.0, BRANCO_MAX) for c in rgb]
+    # O balanço de branco não mexe na luma; quem mexe é a exposição.
+    branco = [k * y / max(_luma([c * k for c, k in zip(rgb, branco)]), 1.0) for k in branco]
+    exposicao = _limitar(alvo / y, 1.0, EXPOSICAO_MAX)
+    teto = (1 + EXPOSICAO_MAX) * (1 + BRANCO_MAX)
+    piso = (1 - EXPOSICAO_MAX) * (1 - BRANCO_MAX)
+    return tuple(round(min(teto, max(piso, k * exposicao)), 4) for k in branco)
 
 
 def _filtro_ganhos(segs, ganhos) -> list[str]:
