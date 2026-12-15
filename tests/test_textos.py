@@ -64,6 +64,17 @@ def test_legenda_no_topo_desce_durante_o_gancho():
     assert depois and all(",NeoGen," in d for d in depois)
 
 
+def test_legenda_no_topo_desce_durante_gancho_e_cta():
+    # CTA longo (várias linhas) sobe até o topo: a legenda de topo também sai do caminho dele.
+    ass = _ass(posicao="topo", gancho=Gancho("Olha", duracao=1.5),
+               cta=Cta("Chama a NeoGen no WhatsApp que a gente busca o teu celular em casa", inicio=6.5))
+    legenda_eventos = [d for d in _dialogos(ass) if ",Gancho," not in d and ",CTA," not in d]
+    no_cta = [d for d in legenda_eventos if d.split(",")[1] >= "0:00:06.50"]
+    meio = [d for d in legenda_eventos if "0:00:01.50" <= d.split(",")[1] < "0:00:06.50"]
+    assert no_cta and all(",NeoGenBase," in d for d in no_cta)
+    assert meio and all(",NeoGen," in d for d in meio)
+
+
 def test_legenda_no_centro_desce_durante_o_cta_e_caixa_tambem():
     ass = _ass(posicao="centro", estilo="caixa", cta=Cta("Chama", inicio=6.5))
     assert "Style: NeoGenCaixaBase," in ass and "Style: NeoGenBase," in ass

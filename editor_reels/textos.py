@@ -143,9 +143,11 @@ def eventos(gancho: Gancho | None, cta: Cta | None, jan: dict[str, tuple[float, 
 
 
 def _conflitos(posicao: str, jan: dict[str, tuple[float, float]]) -> list[tuple[float, float]]:
-    """Janelas em que a legenda, na posição pedida, cairia em cima de um texto."""
-    if posicao == "topo" and "gancho" in jan:
-        return [jan["gancho"]]
+    """Janelas em que a legenda, na posição pedida, cairia em cima de um texto.
+    No topo ela bate no gancho e também no CTA longo (com 3 ou mais linhas ele sobe até o topo);
+    no centro, bate no CTA. Na base não há conflito (o CTA e a logo ficam acima de y=900)."""
+    if posicao == "topo":
+        return [jan[nome] for nome in ("gancho", "cta") if nome in jan]
     if posicao == "centro" and "cta" in jan:
         return [jan["cta"]]
     return []
