@@ -20,7 +20,7 @@ Servidor MCP em Python que edita Reels da NeoGen a partir de takes brutos no Goo
 
 - Cloud Run: projeto `neogen-editor-reels` (número 165378485831), região `southamerica-east1`, serviço `editor-reels`. O endpoint MCP é `/mcp`, e a checagem de saúde responde `{"ok":true,...}`.
 - O MCP de imagens da NeoGen (`neogen-imagens`) é outro serviço e roda no Prefect Horizon, não no Cloud Run. O editor fica no Cloud Run.
-- Deploy: `scripts/deploy.sh <PROJETO> <EMAIL> <CLIENT_ID_WEB>`, com argumentos posicionais. Se `$PROJETO` estiver vazio, use `neogen-editor-reels`. Peça o client id web ao Kali. O script concede `roles/run.builder` à conta de serviço padrão de computação (sem isso o build dá 403 no storage).
+- Deploy: `scripts/deploy.sh <PROJETO> <EMAIL> <CLIENT_ID_WEB>`, com argumentos posicionais. O script pede confirmação de conta e projeto (`[s/N]`); fora de um terminal, passe `echo s |` na frente, senão ele sai sem fazer nada. Se `$PROJETO` estiver vazio, use `neogen-editor-reels`. Peça o client id web ao Kali. O script concede `roles/run.builder` à conta de serviço padrão de computação (sem isso o build dá 403 no storage).
 - Logs: `gcloud run services logs read editor-reels --region southamerica-east1 --limit 50`. Os avisos de `ld.so.preload` no terminal são do PC local e não têm a ver com o serviço.
 - Proteção: login Google (`AUTH_MODO=google`, `EMAILS_PERMITIDOS` com o e-mail do Kali). O conector no app usa esse login.
 - O estado do login fica no bucket `neogen-editor-reels-auth` (privado), montado com Cloud Storage FUSE em `/dados-auth` (`FASTMCP_HOME`) e criptografado com a `JWT_CHAVE`. Por isso o login sobrevive a deploys e a instâncias desligadas. O `deploy.sh` cria o bucket e dá `roles/storage.objectUser` à conta de serviço. Isso só é seguro com `--max-instances 1`. Se trocar a `JWT_CHAVE`, o Kali precisa reconectar.
@@ -57,7 +57,7 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e, n
 - Fase 3 (extras), em três sessões:
   - Sessão 1 (concluída em 14/12/2026, versão 0.3.0, revisão `editor-reels-00010-r7x`): estilos de legenda (neogen, caixa, classico, impacto; o impacto destaca em amarelo, porque o azul tinha pouco contraste no grafite) e tempo das palavras no vídeo montado (`falas_montadas`, com a correção do desvio de ~26 ms por corte no `montar`).
   - Entre as sessões 1 e 2 (15/12/2026, versão 0.3.1, revisão `editor-reels-00013-8lq`): correção do travamento 429 (PR #2) e 7 moods de trilha no `tratar_audio` (PR #3).
-  - Sessão 2 (15/12/2026, versão 0.3.2, branch `feat/fase3-sessao2`): `aplicar_efeitos` (zoom e B-roll), gancho, CTA e logo no `legendar`, `fazer_capa`. Logos em `marca/` (SVGs do Kali + PNG de cada).
+  - Sessão 2 (concluída em 15/12/2026, versão 0.3.2, revisão `editor-reels-00014-mg2`, PR #5): `aplicar_efeitos` (zoom e B-roll), gancho, CTA e logo no `legendar`, `fazer_capa`. Logos em `marca/` (SVGs do Kali + PNG de cada).
   - Sessão 3: gráficos animados.
 
 ## Decisões técnicas que não mudam sem o Kali
