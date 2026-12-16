@@ -9,3 +9,5 @@ uvicorn==0.56.0
 pillow==13.0.0
 # Já vinha pelo faster-whisper; fixado porque cor, efeitos e capa usam direto. BSD.
 numpy==2.5.5
+# Motor das camadas (fase 4): Chromium sem tela que renderiza o HTML de cada camada. Apache-2.0.
+playwright==1.66.0

@@ -6,6 +6,8 @@ exportar pega a última de todas.
 
 Fase 1: montagem, legenda. Fase 2: cor, audio. Fase 3, sessão 2: efeitos (zoom e
 B-roll), entre a cor e o áudio; gancho, CTA e logo vão dentro da legenda.
+Fase 4: compor (camadas de _editor/camadas.json sobre o vídeo base), entre o áudio e a
+legenda; a legenda fica sempre por cima, queimada no vídeo do compor.
 
 A capa não é etapa de vídeo: fica em estado["capa"], fora de ORDEM, para o
 exportar não confundir a capa com o último vídeo. Ela usa o quadro das etapas de
@@ -14,10 +16,10 @@ IMAGEM_DA_CAPA, então só vale enquanto nenhuma delas rodar de novo.
 
 from __future__ import annotations
 
-ORDEM = ["montagem", "cor", "efeitos", "audio", "legenda"]
+ORDEM = ["montagem", "cor", "efeitos", "audio", "compor", "legenda"]
 IMPLEMENTADAS = set(ORDEM)
 # Etapas que mudam a imagem antes da legenda: refazer uma delas invalida a capa.
-IMAGEM_DA_CAPA = {"montagem", "cor", "efeitos"}
+IMAGEM_DA_CAPA = {"montagem", "cor", "efeitos", "compor"}
 
 
 def anteriores(etapa: str) -> list[str]:
@@ -44,9 +46,17 @@ def invalidadas(estado: dict, etapa: str) -> list[str]:
     Inclui "capa" quando a etapa muda a imagem e já havia uma capa valendo."""
     feitas = estado.get("etapas", {})
     lista = [nome for nome in ORDEM[ORDEM.index(etapa) + 1:] if nome in feitas]
-    if etapa in IMAGEM_DA_CAPA and capa_valida(estado):
+    if capa_valida(estado) and _mexe_na_capa(estado, etapa):
         lista.append("capa")
     return lista
+
+
+def _mexe_na_capa(estado: dict, etapa: str) -> bool:
+    """A etapa muda a imagem, ou tira de cena a etapa de onde a capa saiu (ex.: tratar_audio de novo
+    apaga o compor, e uma capa feita do compor não corresponde mais ao vídeo)."""
+    origem = (estado.get("capa") or {}).get("origem")
+    sai = origem in ORDEM and ORDEM.index(origem) > ORDEM.index(etapa)
+    return etapa in IMAGEM_DA_CAPA or sai
 
 
 def registrar(estado: dict, etapa: str, dados: dict) -> dict:
@@ -57,6 +67,6 @@ def registrar(estado: dict, etapa: str, dados: dict) -> dict:
         etapas.pop(depois, None)
     etapas[etapa] = dados
     novo = {**estado, "etapas": etapas}
-    if etapa in IMAGEM_DA_CAPA and estado.get("capa"):
+    if estado.get("capa") and _mexe_na_capa(estado, etapa):
         novo["capa"] = {**estado["capa"], "pendente": True}
     return novo

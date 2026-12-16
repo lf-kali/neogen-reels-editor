@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -109,8 +110,11 @@ class PastaLocal:
         return json.loads(p.read_text("utf-8")) if p.is_file() else None
 
     def gravar_json(self, nome, dados, sub=SUB_EDITOR):
+        # Atômico: grava num temporário e renomeia (quem lê nunca pega o arquivo pela metade).
         p = self._sub(sub, criar=True) / nome
-        p.write_text(json.dumps(dados, ensure_ascii=False, indent=1), "utf-8")
+        tmp = p.with_name(f".{nome}.tmp")
+        tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(tmp, p)
 
     def apagar(self, nome, sub=None):
         p = self._sub(sub) / nome
@@ -243,6 +247,7 @@ class PastaDrive:
         return json.loads(dados.decode("utf-8"))
 
     def gravar_json(self, nome, dados, sub=SUB_EDITOR):
+        # O files.update troca o conteúdo inteiro de uma vez: quem lê pega o antigo ou o novo.
         from googleapiclient.http import MediaIoBaseUpload
 
         corpo = json.dumps(dados, ensure_ascii=False, indent=1).encode("utf-8")

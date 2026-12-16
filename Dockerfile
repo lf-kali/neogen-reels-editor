@@ -19,10 +19,19 @@ ENV WHISPER_MODELO=${WHISPER_MODELO} WHISPER_PASTA=/modelos
 RUN python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODELO}', device='cpu', compute_type='int8', download_root='/modelos')"
 ENV HF_HUB_OFFLINE=1
 
+# Chromium sem tela para o motor das camadas (fase 4), com as bibliotecas do sistema que ele pede.
+# Só o headless shell (--only-shell), que é o que o launch() sem tela usa. Pasta fora do $HOME do
+# usuário app, legível por ele.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN python -m playwright install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/* && chmod -R a+rX /ms-playwright
+
+# As fontes de fontes/ vão para o fontconfig (libass da legenda). As do motor das camadas (Inter 400 e
+# Space Grotesk 700, em editor_reels/motor/fontes) ficam de fora: o motor as embute na página em base64.
 COPY fontes ./fontes
 RUN mkdir -p /usr/local/share/fonts/neogen && cp fontes/*.ttf /usr/local/share/fonts/neogen/ && fc-cache -f
 
-# Logos da marca (PNG transparente) para o fechamento do vídeo e a capa.
+# Logos da marca (PNG transparente para o vídeo e a capa; SVG para as camadas).
 COPY marca ./marca
 COPY editor_reels ./editor_reels
 

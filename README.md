@@ -1,4 +1,4 @@
-# Editor de Reels da NeoGen (fases 1 a 3)
+# Editor de Reels da NeoGen (fases 1 a 4)
 
 Servidor MCP remoto (Streamable HTTP) que edita os Reels da NeoGen a partir dos takes no Google Drive. Quem decide o que cortar é o Claude no app, lendo a transcrição. O servidor só executa.
 
@@ -6,11 +6,12 @@ Servidor MCP remoto (Streamable HTTP) que edita os Reels da NeoGen a partir dos 
 bruto/ (takes) ─► transcrever ─► Claude escolhe os trechos ─► cortar ─► prévia (ok do Kali)
    ─► aplicar_cor ─► prévia (ok do Kali)
    ─► aplicar_efeitos (zoom e B-roll, segue direto) ─► tratar_audio (segue direto)
+   ─► camadas (opcionais, em _editor/camadas.json) ─► compor ─► prévia das camadas (ok do Kali)
    ─► legendar (com gancho, CTA e logo) ─► fazer_capa ─► prévia da legenda + capa (um ok só do Kali)
    ─► exportar ─► 01.mp4 (+ 01-so-voz.mp4) e capa.png
 ```
 
-Cor, efeitos, áudio, textos e capa são opcionais: sem eles o fluxo é o da fase 1 (cortar → legendar → exportar), e sem os parâmetros novos cada ferramenta faz o mesmo de antes. Cada etapa trabalha em cima da última anterior que já rodou. Refazer uma etapa invalida as seguintes: o resultado traz `etapas_para_refazer` e um aviso, e as prévias dessas etapas vão para a lixeira. A capa entra na lista quando a imagem muda (`cortar`, `aplicar_cor` ou `aplicar_efeitos`); refazer o áudio ou a legenda não mexe nela.
+Cor, efeitos, áudio, camadas, textos e capa são opcionais: sem eles o fluxo é o da fase 1 (cortar → legendar → exportar), e sem os parâmetros novos cada ferramenta faz o mesmo de antes. Cada etapa trabalha em cima da última anterior que já rodou. Refazer uma etapa invalida as seguintes: o resultado traz `etapas_para_refazer` e um aviso, e as prévias dessas etapas vão para a lixeira. A capa entra na lista quando a imagem muda (`cortar`, `aplicar_cor`, `aplicar_efeitos` ou `compor`); refazer o áudio ou a legenda não mexe nela. Criar, editar ou remover uma camada não invalida nada: só o `compor` precisa rodar de novo.
 
 ## Ferramentas
 
@@ -21,9 +22,12 @@ Cor, efeitos, áudio, textos e capa são opcionais: sem eles o fluxo é o da fas
 | `aplicar_cor(pasta_id)` | Iguala os takes (exposição puxada para a mediana dos takes, no máximo ±20%; balanço de branco gray-world pela metade, no máximo ±8% por canal) e aplica o LUT neutro. `intensidade_lut` vai de 0 (só a correção) a 1. Grava `_editor/cor.mp4` e `previa-cor-vN.mp4` (720x1280). |
 | `aplicar_efeitos(pasta_id)` | Zoom de ênfase e B-roll numa passada só do FFmpeg, sobre o vídeo da cor (ou da montagem). `zooms`: `{inicio, fim, intensidade (1.05 a 1.4, padrão 1.15), tipo (seco ou suave), centro_x, centro_y (0 a 1, padrão o centro)}`; zooms sobrepostos são recusados. `coberturas`: `{arquivo, inicio_no_arquivo, inicio, duracao, modo (tela_cheia ou janela)}`, com arquivos da subpasta `broll/` da pasta do Reels (vídeo, ou foto PNG/JPG). Só a imagem muda; a voz é a da montagem. Grava `_editor/efeitos.mp4`, sem prévia. Detalhes em "Efeitos". |
 | `tratar_audio(pasta_id)` | Corta grave abaixo de 80 Hz, reduz ruído leve (`afftdn`) e nivela a voz em -14 LUFS e pico de -1.5 dBTP (`loudnorm` em duas passadas). Com `clima` (um dos 7 moods da seção Pasta Trilhas), põe uma trilha de `Trilhas/<clima>`: sorteada, ou a de nome `musica`. A trilha abaixa sozinha quando alguém fala (`sidechaincompress`) e volta entre as falas; `volume_trilha_db` (padrão -18) é o volume dela. Sem a pasta ou sem música, segue só com a voz e avisa. Se a voz medir abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado traz `volume_voz_antes_lufs: null`. `so_voz=True` faz o exportar gravar também `01-so-voz.mp4`. Sem prévia. |
+| `listar_camadas(pasta_id)` | Lista as camadas de `_editor/camadas.json` (id, tipo, tempos, z, mescla e um resumo de uma linha), na ordem de empilhamento. Só leitura. |
+| `remover_camada(pasta_id, id)` | Remove a camada e manda o render dela para a lixeira. Não invalida nenhuma etapa. |
+| `compor(pasta_id)` | Junta as camadas sobre o vídeo base mais recente (áudio, efeitos, cor ou montagem) numa passada só do FFmpeg e grava `_editor/compor.mp4` e `previa-camadas-vN.mp4`. Camada sem mudança não renderiza de novo (cache por hash). `grao` (0 a 15) põe grão de filme no vídeo todo. Rodar de novo invalida a legenda e a capa. Detalhes em "Camadas". |
 | `legendar(pasta_id)` | Legenda em frases curtas sincronizadas (sem terminar frase em artigo ou preposição e sem palavra sozinha), queimada no vídeo fora das áreas que a interface do Instagram cobre (269 px topo, 672 px base, 65 px lados; na base, termina em y=1360 com o padrão 560, ou em y=1208 com 712, a margem do anúncio da Meta). `correcoes` troca palavra mal transcrita sem recortar. `estilo` escolhe uma predefinição (veja "Estilos de legenda"); sem `estilo`, sai a legenda simples de antes. `gancho`, `cta` e `logo` (opcionais) põem os textos animados e a logo na mesma passada (veja "Gancho, CTA e logo"). `margem_inferior` (px, 180 a 1300, só com `posicao="base"`) sobe ou desce a legenda (veja "Zona segura"). Grava `previa-legenda-vN.mp4`. |
-| `fazer_capa(pasta_id)` | Acha os frames nítidos do vídeo antes da legenda e grava a folha de contato `previa-capa-candidatos-vN.jpg` com 4 candidatos. Grava sempre `capa-frame.png` (o frame limpo, para o canvas de design) e, com `titulo`, `capa.png` com título e logo dentro da área 3:4. Mostrada junto com a prévia da legenda, numa parada só. Detalhes em "Capa". |
-| `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels a partir da etapa mais recente (legenda, áudio, efeitos, cor ou montagem) e manda prévias e intermediários para a lixeira. A `capa.png` fica. Se a capa foi pedida e ficou para refazer (uma etapa de imagem rodou de novo depois dela), o exportar grava o `01.mp4` mas não limpa, e avisa: rode `fazer_capa` e exporte de novo. Se `tratar_audio` rodou com `so_voz`, grava também `01-so-voz.mp4`: o mesmo vídeo, legenda incluída, só com a voz, para postar com um áudio em alta do app. |
+| `fazer_capa(pasta_id)` | Acha os frames nítidos do vídeo antes da legenda (o do `compor`, com as camadas, quando ele rodou) e grava a folha de contato `previa-capa-candidatos-vN.jpg` com 4 candidatos. Grava sempre `capa-frame.png` (o frame limpo, para o canvas de design) e, com `titulo`, `capa.png` com título e logo dentro da área 3:4. Mostrada junto com a prévia da legenda, numa parada só. Detalhes em "Capa". |
+| `exportar(pasta_id)` | Gera `01.mp4` (H.264 high, 1080x1920, 30 fps, AAC 128k, abaixo de 50 MB) na pasta do Reels a partir da etapa mais recente (legenda, compor, áudio, efeitos, cor ou montagem) e manda prévias e intermediários para a lixeira. A `capa.png` fica. Se a capa foi pedida e ficou para refazer (uma etapa de imagem rodou de novo depois dela), o exportar grava o `01.mp4` mas não limpa, e avisa: rode `fazer_capa` e exporte de novo. Se `tratar_audio` rodou com `so_voz`, grava também `01-so-voz.mp4`: o mesmo vídeo, legenda incluída, só com a voz, para postar com um áudio em alta do app. |
 | `status(trabalho_id)` | Acompanha um trabalho. Toda ferramenta pesada espera até `esperar_segundos` e, se não terminar, devolve o id. |
 
 `pasta_id` aceita o id ou o link da pasta `NeoGen Posts/1 - A revisar/AAAA-MM-DD-reels-<slug>/`.
@@ -39,10 +43,14 @@ _editor/montado.mp4        intermediário (sai no exportar)
 _editor/cor.mp4            intermediário (sai no exportar)
 _editor/efeitos.mp4        intermediário (sai no exportar)
 _editor/audio.mp4          intermediário (sai no exportar)
+_editor/camadas.json       camadas da edição (fica)
+_editor/camada-<id>-<hash>.webm  render de cada camada, cache (sai no exportar; volta no próximo compor)
+_editor/compor.mp4         intermediário (sai no exportar)
 _editor/voz.m4a            voz tratada, só com so_voz (sai no exportar)
 _editor/legendado.mp4      intermediário (sai no exportar)
 previa-cortes-vN.mp4       revisão (sai no exportar)
 previa-cor-vN.mp4          revisão (sai no exportar)
+previa-camadas-vN.mp4      revisão (sai no exportar)
 previa-legenda-vN.mp4      revisão (sai no exportar)
 previa-capa-candidatos-vN.jpg  folha de contato da capa (sai no exportar)
 capa-frame.png             frame escolhido, limpo, para o canvas de design (fica)
@@ -143,11 +151,23 @@ O `montar` corta cada trecho com o número exato de amostras de áudio e o núme
 
 Conta de serviço não tem cota de armazenamento no Drive pessoal: ela lê e move, mas não cria arquivo (dá `storageQuotaExceeded`). O guia do publicador já registra isso. Como o editor precisa criar `01.mp4`, prévias e a pasta `_editor/`, o padrão é `DRIVE_MODO=usuario`: o servidor usa um token OAuth da tua conta, guardado no Secret Manager. `DRIVE_MODO=conta_servico` continua no código para o caso de a pasta ir para um Drive compartilhado do Google Workspace.
 
+## Camadas
+
+Fase 4: o que vai por cima do vídeo (texto, logo, mídia, HTML livre, gráfico) vira camada em `_editor/camadas.json`, sem queimar nada; o `compor` junta tudo numa passada. A legenda não é camada: é queimada depois, sempre por cima.
+
+- **Formato** (`editor_reels/camadas.py`): `{"versao": 1, "camadas": [{id, tipo, inicio, fim, z, mescla, opacidade, params, render}]}`. Tempos no vídeo montado (os de `falas_montadas`). `z` maior fica por cima (padrões: html 10, mídia 15, gráfico 20, texto 30, logo 40). Passar o `id` de uma camada que existe edita essa camada. Gravação atômica.
+- **Motor** (`editor_reels/motor_html.py`): Chromium sem tela (Playwright). Cada camada é um corpo JS que define `window.CAMADA = {fps (12 ou 30), largura 1080, altura 1920, totalQuadros, render(q), estaticoAPartir?}` e desenha no `<svg id="palco">`; tudo depende só do número do quadro. A página já traz as fontes (Inter 400/600/800 e Space Grotesk 700, em base64), o `kit.js` da skill `motion-neogen` (em `editor_reels/motor/`, com os títulos em Inter) e a logo empilhada colorida. Os quadros vão em PNG transparente para o FFmpeg (WebM VP9 com transparência). Com `estaticoAPartir`, só renderiza até esse quadro e o compositor segura o último até o fim.
+- **Travas**: rede bloqueada (só `data:` e `about:`; WebSocket e service worker também; WebRTC e WebTransport saem da página e o Chromium sobe sem UDP fora de proxy e sem resolver nomes), corpo até 2 MB, até 900 quadros, 30 s para abrir a página, 2 s por quadro e 300 s no render inteiro. O corpo roda pelo CDP com tempo máximo, então loop infinito vira erro claro. Erro de JavaScript vira erro da ferramenta.
+- **Cache**: o render só roda de novo quando o hash (página com kit e fontes + corpo) muda. Mudar o `kit.js` ou uma fonte refaz todas as camadas.
+- **Compositor** (`editor_reels/fases/compor.py`): por camada, `setpts=PTS+<inicio>/TB` (sem isso toda camada começaria no 0), `tpad` na estática, `colorchannelmixer` na opacidade e `overlay` com `enable='between(t,inicio,fim)'`. Camada que começa depois do fim do vídeo fica de fora, com aviso; a que passa do fim é cortada. Modos de mesclagem diferentes de `normal` chegam no próximo PR.
+- **Depois de um `cortar` novo**: o resultado traz `camadas_para_revisar` com as camadas que passam da nova duração ou que ainda estão na tela depois do ponto em que a montagem mudou. Nenhuma é apagada.
+
 ## Rodar no computador
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
+python -m playwright install chromium   # motor das camadas
 pytest                      # testes com vídeo curto gerado pelo FFmpeg
 ```
 
@@ -231,7 +251,8 @@ O código já tem o lugar delas (`editor_reels/fases/`). Cada etapa grava um MP4
 - Fase 2 (pronta): `fases/cor.py` e `fases/audio.py`, entre montagem e legenda.
 - Fase 3, sessão 1 (pronta): estilos de legenda e tempo das palavras no vídeo montado.
 - Fase 3, sessão 2 (pronta): `fases/efeitos.py` (zoom e B-roll, entre a cor e o áudio), `textos.py` (gancho, CTA e logo dentro da legenda) e `fases/capa.py` (capa, fora da ordem de vídeo, em `estado["capa"]`).
-- Fase 3, sessão 3: gráficos animados.
+- Fase 3, sessão 3: gráficos animados (viraram parte da fase 4, em HTML, sem Manim).
+- Fase 4, PR A (versão 0.4.0): `camadas.py`, `motor_html.py` e `fases/compor.py` (etapa `compor`, entre o áudio e a legenda). Próximos: camada de texto, logo, mesclagem e HTML; gráficos; áudio constante; mídia e migração de gancho, CTA e logo para camadas.
 
 ## Licenças
 
@@ -239,4 +260,5 @@ O código já tem o lugar delas (`editor_reels/fases/`). Cada etapa grava um MP4
 - Pillow (capa): MIT-CMU (HPND). numpy (cor, efeitos, capa): BSD.
 - FFmpeg do Debian (com libx264, GPL): usado como programa separado num servidor privado, sem distribuição.
 - Inter (em `fontes/`: Bold, SemiBold, ExtraBold e Black): SIL Open Font License, texto em `fontes/OFL-Inter.txt` (Inter 4.1, de github.com/rsms/inter).
+- Motor das camadas: Playwright (Apache 2.0) com o Chromium headless shell (BSD). Inter 400 e Space Grotesk 700 em `editor_reels/motor/fontes/` (da skill `motion-neogen`): ambas SIL Open Font License.
 - Nenhum trecho do OpenShorts foi copiado; ele serviu só de referência de arquitetura. Fora do projeto: WhisperX (pede GPU) e YOLOv8 (AGPL).
