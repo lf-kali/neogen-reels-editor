@@ -96,7 +96,7 @@ def nome_render(camada: dict, hash_: str) -> str:
 
 
 def garantir_render(pasta: Pasta, base_html: str, camada: dict, tmp: Path,
-                    progresso: Callable[[str], None]) -> tuple[dict, Entrada, str | None]:
+                    progresso: Callable[[str], None], prazo: float | None = None) -> tuple[dict, Entrada, str | None]:
     """(camada com o render atualizado, entrada para o compositor, render antigo a apagar). Só renderiza
     quando o hash mudou ou o arquivo sumiu de _editor/. O render antigo não é apagado aqui: quem chama
     apaga depois de gravar o camadas.json novo, para o documento nunca apontar para arquivo apagado."""
@@ -110,7 +110,7 @@ def garantir_render(pasta: Pasta, base_html: str, camada: dict, tmp: Path,
         estatico = atual.get("estatico_a_partir") is not None
         return camada, Entrada(camada, local, float(atual["duracao_arquivo"]), estatico), None
     progresso(f"camada {camada['id']}: renderizando")
-    r = motor_html.renderizar(base_html, corpo, local, progresso)
+    r = motor_html.renderizar(base_html, corpo, local, progresso, prazo)
     pasta.gravar(local, nome, "video/webm", sub=SUB_EDITOR)
     antigo = atual["arquivo"] if atual.get("arquivo") and atual["arquivo"] != nome else None
     render = {"hash": hash_, "arquivo": nome, "estatico_a_partir": r.estatico_a_partir, "fps": r.fps,

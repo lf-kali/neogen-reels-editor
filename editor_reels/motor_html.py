@@ -16,8 +16,11 @@ Travas (o corpo é escrito pelo Claude e roda no servidor):
 - o Chromium roda com --no-sandbox (padrão do Playwright; o sandbox pede namespaces que o Cloud Run
   não garante). Risco aceito: o corpo é escrito pelo Claude, sem rede, e uma fuga do renderer precisaria
   de uma falha do próprio Chromium;
-- corpo até 2 MB, até 900 quadros, 30 s para abrir a página, 2 s por quadro e 300 s no render inteiro
-  (o worker de trabalhos é um só: um render lento não pode prender a fila);
+- corpo até 2 MB, até 900 quadros, 30 s para abrir a página, 2 s por render(q) (10 s por print do quadro)
+  e 300 s no render inteiro (o worker de trabalhos é um só: um render lento não pode prender a fila);
+- memória: o heap do V8 tem teto (--max-old-space-size) e um vigia soma a memória privada (RssAnon) dos
+  processos do Chromium a cada 0,2 s; passou de MEMORIA_MB, mata o navegador e devolve erro. Sem isso,
+  um corpo com bug (array crescendo, ArrayBuffer gigante) derrubaria a única instância do Cloud Run;
 - o corpo não vai num <script> da página: roda pelo CDP (Runtime.evaluate) com tempo máximo,
   então um loop infinito, no corpo ou no render, é interrompido e vira erro claro;
 - erro de página (pageerror) vira erro da ferramenta, com a primeira mensagem.
@@ -29,7 +32,10 @@ import base64
 import hashlib
 import json
 import re
+import os
+import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from functools import lru_cache
@@ -45,7 +51,10 @@ QUADRO_S = 2.0
 RENDER_S = 300.0
 # Entra no hash: mudar a codificação do WebM (ou o motor) refaz os renders em cache.
 VERSAO_RENDER = "vp9-crf30-realtime-1"
+MEMORIA_MB = 1536  # memória privada somada dos processos do Chromium (o serviço tem 4 GiB)
+HEAP_MB = 512
 ARGS_CHROMIUM = (
+    f"--js-flags=--max-old-space-size={HEAP_MB}",
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--host-resolver-rules=MAP * ~NOTFOUND",
@@ -227,14 +236,14 @@ def _checar_erros(erros: list[str]) -> None:
         raise ErroCamada(f"Erro na página da camada: {erros[0]}")
 
 
-def _quadros(pagina, cdp, n: int, erros: list[str], ffmpeg: subprocess.Popen) -> None:
+def _quadros(pagina, cdp, n: int, erros: list[str], ffmpeg: subprocess.Popen, prazo: float) -> None:
     from playwright.sync_api import Error as ErroPlaywright
 
     clip = {"x": 0, "y": 0, "width": video.LARGURA, "height": video.ALTURA}
-    limite = time.monotonic() + RENDER_S
+    limite = time.monotonic() + prazo
     for q in range(n):
         if time.monotonic() > limite:
-            raise ErroCamada(f"O render passou de {RENDER_S:.0f} s no quadro {q} de {n}: simplifique a camada "
+            raise ErroCamada(f"O render passou de {prazo:.0f} s no quadro {q} de {n}: simplifique a camada "
                              "ou use estaticoAPartir.")
         _avaliar(cdp, f"CAMADA.render({q})", QUADRO_S, f"Quadro {q}")
         _checar_erros(erros)
@@ -249,6 +258,79 @@ def _quadros(pagina, cdp, n: int, erros: list[str], ffmpeg: subprocess.Popen) ->
             raise ErroCamada("O ffmpeg parou de receber os quadros da camada.") from None
 
 
+# ------------------------------------------------------------------ memória
+
+
+def _filhos(raiz: int) -> list[int]:
+    """Todos os descendentes de um processo, pelo /proc (Linux)."""
+    pais: dict[int, list[int]] = {}
+    for nome in os.listdir("/proc"):
+        if not nome.isdigit():
+            continue
+        try:
+            stat = Path(f"/proc/{nome}/stat").read_text()
+        except OSError:
+            continue
+        ppid = int(stat.rsplit(")", 1)[1].split()[1])
+        pais.setdefault(ppid, []).append(int(nome))
+    achados, fila = [], [raiz]
+    while fila:
+        for filho in pais.get(fila.pop(), []):
+            achados.append(filho)
+            fila.append(filho)
+    return achados
+
+
+def _chromium(pids: list[int]) -> list[int]:
+    saida = []
+    for pid in pids:
+        try:
+            if "chrom" in Path(f"/proc/{pid}/comm").read_text():
+                saida.append(pid)
+        except OSError:
+            pass
+    return saida
+
+
+def _rss_anon_mb(pid: int) -> float:
+    try:
+        for linha in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if linha.startswith("RssAnon:"):
+                return int(linha.split()[1]) / 1024
+    except OSError:
+        pass
+    return 0.0
+
+
+class VigiaMemoria(threading.Thread):
+    """Soma a memória privada dos processos do Chromium que este processo abriu e mata todos quando ela
+    passa do teto. RssAnon não conta memória compartilhada duas vezes (o RSS somado contaria)."""
+
+    def __init__(self, teto_mb: float, intervalo: float = 0.2):
+        super().__init__(daemon=True, name="vigia-memoria")
+        self.teto_mb, self.intervalo = teto_mb, intervalo
+        self.estourou = False
+        self.pico_mb = 0.0
+        self._parar = threading.Event()
+
+    def run(self) -> None:
+        while not self._parar.wait(self.intervalo):
+            pids = _chromium(_filhos(os.getpid()))
+            total = sum(_rss_anon_mb(p) for p in pids)
+            self.pico_mb = max(self.pico_mb, total)
+            if total > self.teto_mb:
+                self.estourou = True
+                for p in pids:
+                    try:
+                        os.kill(p, signal.SIGKILL)
+                    except OSError:
+                        pass
+                return
+
+    def parar(self) -> None:
+        self._parar.set()
+
+
 def _encerrar(ffmpeg: subprocess.Popen) -> None:
     """Fecha o ffmpeg de um render que falhou no meio (sem deixar o pipe aberto para trás)."""
     if ffmpeg.poll() is None:
@@ -260,8 +342,27 @@ def _encerrar(ffmpeg: subprocess.Popen) -> None:
         pass
 
 
-def renderizar(base: str, corpo: str, saida: Path, progresso: Callable[[str], None] | None = None) -> Render:
-    """Renderiza o corpo da camada em WebM VP9 com transparência. Com estaticoAPartir, só até esse quadro."""
+def renderizar(base: str, corpo: str, saida: Path, progresso: Callable[[str], None] | None = None,
+               prazo: float | None = None) -> Render:
+    """Renderiza o corpo da camada em WebM VP9 com transparência. Com estaticoAPartir, só até esse quadro.
+    prazo (s) encurta os RENDER_S do render inteiro (o compor passa o que sobra do prazo dele)."""
+    vigia = VigiaMemoria(MEMORIA_MB)
+    vigia.start()
+    try:
+        return _renderizar(base, corpo, saida, progresso, RENDER_S if prazo is None else min(RENDER_S, prazo))
+    except Exception as e:
+        if vigia.estourou:
+            raise ErroCamada(f"A camada passou de {MEMORIA_MB} MB de memória e o render foi interrompido "
+                             "(um array ou buffer crescendo sem parar?).") from None
+        if isinstance(e, ErroCamada):
+            raise
+        raise ErroCamada(f"O navegador da camada falhou: {str(e).splitlines()[0] if str(e) else e!r}") from None
+    finally:
+        vigia.parar()
+
+
+def _renderizar(base: str, corpo: str, saida: Path, progresso: Callable[[str], None] | None,
+                prazo: float) -> Render:
     from playwright.sync_api import Error as ErroPlaywright
     from playwright.sync_api import sync_playwright
 
@@ -295,7 +396,7 @@ def renderizar(base: str, corpo: str, saida: Path, progresso: Callable[[str], No
                 progresso(f"renderizando {n} quadro(s) a {fps} fps")
             arq_log = log.open("wb")
             ffmpeg = _ffmpeg_webm(fps, saida, arq_log)
-            _quadros(pagina, cdp, n, erros, ffmpeg)
+            _quadros(pagina, cdp, n, erros, ffmpeg, prazo)
             ffmpeg.stdin.close()
             if ffmpeg.wait(timeout=120) != 0:
                 raise ErroCamada(f"O ffmpeg falhou no render da camada: {log.read_text('utf-8', 'replace')[-500:]}")

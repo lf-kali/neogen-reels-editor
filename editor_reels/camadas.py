@@ -15,6 +15,8 @@ _editor/ (camada-<id>-<hash8>.webm), porque a pasta do Drive só abre um nível 
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 
 from .pastas import SUB_EDITOR, Pasta
@@ -186,6 +188,14 @@ def para_revisar(camadas: list[dict], antigos: list[dict] | None, novos: list[di
         if fora or depois:
             ids.append(c["id"])
     return ids
+
+
+def assinatura(doc: dict) -> str:
+    """Resumo do que as camadas pedem (sem o cache de render): muda quando uma camada é criada, editada
+    ou removida. O compor guarda a assinatura; legendar e exportar avisam quando ela não bate mais."""
+    sem_render = sorted(({k: v for k, v in c.items() if k != "render"} for c in doc["camadas"]),
+                        key=lambda c: c["id"])
+    return hashlib.sha256(json.dumps(sem_render, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def arquivos_de_render(pasta: Pasta) -> list[str]:

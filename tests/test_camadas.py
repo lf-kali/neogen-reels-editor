@@ -135,6 +135,15 @@ def test_para_revisar_depois_do_ponto_que_mudou_e_fora_da_duracao():
     assert camadas.para_revisar([], CLIPES, novos, 6.5) == []
 
 
+def test_assinatura_ignora_o_render_e_muda_com_a_camada():
+    doc = camadas.salvar(camadas.vazio(), _texto(camadas.vazio(), 0, 2))
+    a = camadas.assinatura(doc)
+    com_render = {**doc, "camadas": [{**doc["camadas"][0], "render": {"hash": "x"}}]}
+    assert camadas.assinatura(com_render) == a
+    assert camadas.assinatura(camadas.salvar(doc, _texto(doc, 0, 3, cid="c1"))) != a
+    assert camadas.assinatura(camadas.vazio()) != a
+
+
 def test_arquivos_de_render(pasta):
     ed = pasta.dir / "_editor"
     ed.mkdir()

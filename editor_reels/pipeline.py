@@ -415,14 +415,18 @@ def _renders_das_camadas(cfg: Config, pasta: Pasta, doc: dict, duracao: float, t
                           f"({duracao:.2f} s): ficou de fora.")
             continue
         try:
-            if time.monotonic() > limite:
+            restante = limite - time.monotonic()
+            if restante <= 0:
                 raise motor_html.ErroCamada(f"os renders do compor passaram de {compositor.RENDER_TOTAL_S:.0f} s "
                                             "no total; as camadas já prontas ficaram em cache, rode compor de novo.")
-            camada_nova, entrada, antigo = compositor.garantir_render(pasta, base_html, camada, tmp, progresso)
-        except motor_html.ErroCamada as e:
-            # Guarda o cache das camadas que já renderizaram antes de devolver o erro.
+            camada_nova, entrada, antigo = compositor.garantir_render(pasta, base_html, camada, tmp, progresso,
+                                                                      restante)
+        except Exception as e:
+            # Guarda o cache das camadas que já renderizaram antes de devolver o erro, seja qual for.
             _gravar_camadas(pasta, doc_atual(), antigos)
-            raise ValueError(f"Camada {camada['id']}: {e}") from e
+            if isinstance(e, motor_html.ErroCamada):
+                raise ValueError(f"Camada {camada['id']}: {e}") from e
+            raise
         por_id[camada["id"]] = camada_nova
         entradas.append(entrada)
         antigos += [antigo] if antigo else []
@@ -481,7 +485,8 @@ def compor(cfg: Config, pasta: Pasta, progresso: Progresso, grao: int = 0) -> di
         link = _gravar_previa(pasta, previa, PREVIA_CAMADAS)
     aplicadas = [e.camada["id"] for e in entradas]
     extra = _registrar(pasta, estado, "compor", {
-        "arquivo": "compor.mp4", "origem": origem_etapa, "camadas": aplicadas, "grao": grao, "em": time.time()})
+        "arquivo": "compor.mp4", "origem": origem_etapa, "camadas": aplicadas, "grao": grao,
+        "assinatura": camadas.assinatura(doc), "em": time.time()})
     avisos += extra.pop("avisos", [])
     return {
         "previa": link,
@@ -493,6 +498,19 @@ def compor(cfg: Config, pasta: Pasta, progresso: Progresso, grao: int = 0) -> di
         **({"avisos": avisos} if avisos else {}),
         "proximo_passo": "Mostre a prévia ao Kali. Depois, legendar (a legenda vai por cima das camadas).",
     }
+
+
+def _avisos_camadas(pasta: Pasta, estado: dict) -> list[str]:
+    """Camadas que não vão estar no vídeo: o compor não rodou, ou rodou antes da última mudança nelas."""
+    doc = camadas.ler(pasta)
+    etapa = estado.get("etapas", {}).get("compor")
+    if etapa is None:
+        return ["Há camadas em _editor/camadas.json, mas o compor não rodou: o vídeo sai sem elas. "
+                "Rode compor antes."] if doc["camadas"] else []
+    if etapa.get("assinatura") != camadas.assinatura(doc):
+        return ["As camadas mudaram depois do último compor (camada criada, editada ou removida): o vídeo sai "
+                "com as camadas antigas. Rode compor de novo antes."]
+    return []
 
 
 # ------------------------------------------------------------------ legendar
@@ -548,8 +566,10 @@ def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[di
         "gancho": gancho.__dict__ if gancho else None, "cta": cta.__dict__ if cta else None, "logo": logo,
         "margem_inferior": margem_inferior, "em": time.time()})
     textos_no_video = {nome: {"inicio": round(a, 2), "fim": round(b, 2)} for nome, (a, b) in jan.items()}
+    avisos_camadas = _avisos_camadas(pasta, estado)
     return {
         "previa": link,
+        **({"avisos": avisos_camadas} if avisos_camadas else {}),
         **({"estilo": estilo} if estilo else {}),
         **({"textos": textos_no_video} if textos_no_video else {}),
         "frases": [f"[{f['i']:.1f}] " + " ".join(w["p"] for w in f["palavras"]) for f in lista],
@@ -653,9 +673,7 @@ def exportar_final(cfg: Config, pasta: Pasta, progresso: Progresso, limpar: bool
     if not so_voz and pasta.apagar(FINAL_SO_VOZ):
         limpos.append(FINAL_SO_VOZ)
     avisos = [] if etapa == "legenda" else ["Exportado sem legenda, porque legendar não rodou."]
-    if "compor" not in estado["etapas"] and camadas.ler(pasta)["camadas"]:
-        avisos.append("Há camadas em _editor/camadas.json, mas o compor não rodou: o 01.mp4 saiu sem elas. "
-                      "Rode compor (e legendar) e exporte de novo.")
+    avisos += [f"{a} Depois legendar e exportar de novo." for a in _avisos_camadas(pasta, estado)]
     # A capa usa os intermediários: com ela pedida e ainda por refazer, a limpeza espera.
     capa_pendente = bool(estado.get("capa")) and not fases.capa_valida(estado)
     if limpar and capa_pendente:

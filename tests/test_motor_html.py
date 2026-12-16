@@ -114,6 +114,29 @@ def test_timer_em_loop_vira_erro_da_camada(tmp_path, monkeypatch):
         motor_html.renderizar(BASE, corpo_texto(total=5, extra=extra), tmp_path / "c.webm")
 
 
+def test_memoria_demais_derruba_o_render(tmp_path, monkeypatch):
+    monkeypatch.setattr(motor_html, "MEMORIA_MB", 700)
+    # 12 buffers de 256 MB preenchidos (fora do heap do V8, então o --max-old-space-size não segura).
+    extra = "window.B = []; for (let i = 0; i < 12; i++) window.B.push(new Uint8Array(256 * 1024 * 1024).fill(1));"
+    with pytest.raises(motor_html.ErroCamada, match="passou de 700 MB de memória"):
+        motor_html.renderizar(BASE, corpo_texto(total=30, extra=extra), tmp_path / "c.webm")
+
+
+def test_memoria_normal_nao_dispara_o_vigia(tmp_path):
+    vigia = motor_html.VigiaMemoria(motor_html.MEMORIA_MB)
+    vigia.start()
+    motor_html.renderizar(BASE, corpo_texto(total=30), tmp_path / "c.webm")
+    vigia.parar()
+    vigia.join()
+    assert not vigia.estourou and 0 < vigia.pico_mb < motor_html.MEMORIA_MB
+
+
+def test_prazo_externo_encurta_o_render(tmp_path):
+    lento = " const t0 = Date.now(); while (Date.now() - t0 < 150) {}"
+    with pytest.raises(motor_html.ErroCamada, match="passou de 1 s no quadro"):
+        motor_html.renderizar(BASE, corpo_texto(total=60, render_extra=lento), tmp_path / "c.webm", prazo=0.6)
+
+
 def test_webrtc_nao_manda_udp(tmp_path):
     import socket
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -322,3 +345,34 @@ def test_capa_do_compor_fica_pendente_quando_o_audio_e_refeito(cortado):
     assert r["etapas_para_refazer"] == ["compor", "capa"]
     estado = json.loads((dir_pasta / "_editor" / "estado.json").read_text("utf-8"))
     assert estado["capa"]["pendente"] is True and estado["capa"]["origem"] == "compor"
+
+
+def test_erro_que_nao_e_da_camada_tambem_guarda_o_cache(cortado, monkeypatch):
+    cfg, _, pasta = cortado
+    _criar(pasta, 0.5, 2.0, corpo_texto(total=10, estatico=5))
+    doc = camadas.ler(pasta)
+    camadas.gravar(pasta, camadas.salvar(doc, camadas.montar(doc, "html", 1.0, 2.0, {"sem_corpo": True})))
+    with pytest.raises(KeyError):
+        pipeline.compor(cfg, pasta, lambda _: None)
+    c1 = camadas.ler(pasta)["camadas"][0]
+    assert c1["render"]["arquivo"] in camadas.arquivos_de_render(pasta)
+
+
+def test_aviso_quando_as_camadas_mudam_depois_do_compor(cortado):
+    cfg, _, pasta = cortado
+    _criar(pasta, 0.5, 2.0, corpo_texto(total=10, estatico=5))
+    _criar(pasta, 1.0, 2.0, corpo_texto(total=10, estatico=5))
+    r = pipeline.legendar(cfg, pasta, lambda _: None)
+    assert "o compor não rodou" in r["avisos"][0]
+    pipeline.compor(cfg, pasta, lambda _: None)
+    r = pipeline.legendar(cfg, pasta, lambda _: None)
+    assert "avisos" not in r  # tudo em dia
+    pipeline.remover_camada(pasta, "c2")
+    r = pipeline.legendar(cfg, pasta, lambda _: None)
+    assert "mudaram depois do último compor" in r["avisos"][0]
+    r = pipeline.exportar_final(cfg, pasta, lambda _: None, limpar=False)
+    assert "mudaram depois do último compor" in r["aviso"] and "exportar de novo" in r["aviso"]
+    pipeline.compor(cfg, pasta, lambda _: None)  # editar e voltar a compor zera o aviso
+    pipeline.legendar(cfg, pasta, lambda _: None)
+    r = pipeline.exportar_final(cfg, pasta, lambda _: None, limpar=False)
+    assert r["aviso"] is None
