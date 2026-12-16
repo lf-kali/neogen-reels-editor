@@ -7,7 +7,7 @@
 2. Folha de contato (JPG) com os 4 candidatos e o segundo de cada um.
 3. capa-frame.png: o frame escolhido limpo, 1080x1920, para o Claude montar outras
    versões no canvas de design.
-4. capa.png (com título): título em Space Grotesk, palavra de destaque em amarelo-sol,
+4. capa.png (com título): título em Inter ExtraBold, palavra de destaque em amarelo-sol,
    logo pequena. Tudo dentro da área 3:4 do centro (1080x1440, y de 240 a 1680),
    porque o grid do perfil corta o 9:16. Fora dessa área a capa é igual ao frame.
 """

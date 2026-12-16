@@ -7,7 +7,8 @@ Entram no mesmo .ass da legenda e na mesma passada do FFmpeg (libass + overlay d
 sobem até a linha dos 35% da base. Por isso:
 - gancho no alto da área segura (\\an8, a partir do y=300);
 - CTA no centro da área segura, com a base do texto em y=740, e a logo logo abaixo
-  (y=790), acima da legenda de base (que termina em y=1208, com ~190 px de altura);
+  (y=790), acima da legenda de base (que termina em y=1360 no padrão, ou y=1208 com a margem
+  712 do anúncio, com ~190 px de altura);
 - margem lateral de 100 px (65 + folga).
 
 CTA é só texto: nada de caixa, pílula ou cara de botão (o vídeo não é clicável).
@@ -21,14 +22,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import marca
-from .legenda import BASE_LIVRE, LADO_LIVRE, MARGEM_BASE, TOPO_LIVRE, _tempo_ass, escapar_texto, hex_para_ass
+from .legenda import BASE_LIVRE, LADO_LIVRE, MARGEM_BASE, MARGEM_META, TOPO_LIVRE, _tempo_ass, escapar_texto, hex_para_ass
 
 TOPO_SEGURO, BASE_SEGURA, LADO_SEGURO = TOPO_LIVRE, BASE_LIVRE, LADO_LIVRE  # px, guia da Meta em 1080x1920
 GANCHO_Y = 300
 CTA_BASE_Y = 740  # base do texto do CTA (\an2): cresce para cima se quebrar linha
 LOGO_Y, LOGO_LARGURA = 790, 480
 MARGEM_LADO = 100
-TAMANHO = 100  # maior que a legenda neogen (78), para o gancho mandar na hierarquia
+TAMANHO = 97  # Inter ExtraBold; maior que a legenda neogen (76), para o gancho mandar na hierarquia
 CONTORNO, SOMBRA = 5, 4
 GANCHO_PADRAO_S, CTA_PADRAO_S = 3.0, 3.0
 LOGO_FADE_S = 0.4
@@ -146,14 +147,14 @@ def _conflitos(posicao: str, jan: dict[str, tuple[float, float]],
                margem_inferior: int | None = None) -> list[tuple[float, float]]:
     """Janelas em que a legenda, na posição pedida, cairia em cima de um texto.
     No topo ela bate no gancho e também no CTA longo (com 3 ou mais linhas ele sobe até o topo);
-    no centro, bate no CTA. Na base, com a margem padrão ou menor, não há conflito (o CTA e a logo
-    ficam acima de y=900); com margem_inferior acima da padrão a legenda sobe e pode bater no CTA,
-    na logo e no gancho, e nessas janelas volta para a margem padrão."""
+    no centro, bate no CTA. Na base, com margem até MARGEM_META (712), não há conflito (o CTA e a
+    logo ficam acima de y=900); acima dela a legenda sobe e pode bater no CTA, na logo e no gancho,
+    e nessas janelas volta para a margem padrão (MARGEM_BASE)."""
     if posicao == "topo":
         return [jan[nome] for nome in ("gancho", "cta") if nome in jan]
     if posicao == "centro" and "cta" in jan:
         return [jan["cta"]]
-    if posicao == "base" and margem_inferior is not None and margem_inferior > MARGEM_BASE:
+    if posicao == "base" and margem_inferior is not None and margem_inferior > MARGEM_META:
         return [jan[nome] for nome in ("gancho", "cta") if nome in jan]
     return []
 

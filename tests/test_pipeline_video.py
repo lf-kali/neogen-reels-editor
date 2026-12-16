@@ -6,8 +6,11 @@ import subprocess
 
 import pytest
 
-from editor_reels import cortes, estilos_legenda, pastas, pipeline, video
+from editor_reels import cortes, estilos_legenda, legenda, pastas, pipeline, video
 from tests.conftest import TranscritorFalso
+
+FIM_LEGENDA = 1920 - legenda.MARGEM_BASE  # y onde a legenda de base termina (1360 com a margem padrão 560)
+ABAIXO = 1920 - FIM_LEGENDA - 20  # faixa abaixo da legenda, que tem de ficar limpa
 
 
 def _codecs(caminho):
@@ -94,9 +97,9 @@ def test_legenda_aparece_no_video(ambiente):
     pipeline.legendar(cfg, pasta, lambda _: None)
 
     def faixa(arquivo):
-        # Faixa logo acima dos 672 px que a interface cobre na base, em t=1 s (quando há fala).
+        # Faixa logo acima da margem padrão da base (fim da legenda em y=1360), em t=1 s (quando há fala).
         r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(arquivo), "-frames:v", "1",
-                            "-vf", "crop=1080:300:0:948,format=gray", "-f", "rawvideo", "-"],
+                            "-vf", f"crop=1080:300:0:{FIM_LEGENDA - 300},format=gray", "-f", "rawvideo", "-"],
                            capture_output=True, check=True)
         return r.stdout
 
@@ -106,7 +109,7 @@ def test_legenda_aparece_no_video(ambiente):
 
     def base_livre(arquivo):
         r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(arquivo), "-frames:v", "1",
-                            "-vf", "crop=1080:672:0:1248,format=gray", "-f", "rawvideo", "-"],
+                            "-vf", f"crop=1080:{ABAIXO}:0:{FIM_LEGENDA + 20},format=gray", "-f", "rawvideo", "-"],
                            capture_output=True, check=True)
         return r.stdout
 
@@ -155,8 +158,9 @@ def test_cada_estilo_queima_legenda_fora_da_base_livre(ambiente, estilo):
         return res.stdout
 
     montado, legendado = dir_pasta / "_editor" / "montado.mp4", dir_pasta / "_editor" / "legendado.mp4"
-    faixa = sum(1 for x, y in zip(recorte(montado, 848, 400), recorte(legendado, 848, 400)) if abs(x - y) > 40)
-    base = sum(1 for x, y in zip(recorte(montado, 1248, 672), recorte(legendado, 1248, 672)) if abs(x - y) > 40)
+    acima, abaixo = (FIM_LEGENDA - 400, 400), (FIM_LEGENDA + 20, ABAIXO)
+    faixa = sum(1 for x, y in zip(recorte(montado, *acima), recorte(legendado, *acima)) if abs(x - y) > 40)
+    base = sum(1 for x, y in zip(recorte(montado, *abaixo), recorte(legendado, *abaixo)) if abs(x - y) > 40)
     assert faixa > 2000 and base < 200
     estado = json.loads((dir_pasta / "_editor" / "estado.json").read_text("utf-8"))
     assert estado["etapas"]["legenda"]["estilo"] == estilo

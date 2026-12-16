@@ -38,7 +38,7 @@ class EstiloLegenda:
 
 ESTILOS: dict[str, EstiloLegenda] = {
     "neogen": EstiloLegenda(
-        fonte=marca.FONTE_TITULO, negrito=True, tamanho=78,
+        fonte=marca.FONTE_TITULO, negrito=True, tamanho=76,
         cor_texto=marca.BRANCO, cor_destaque=marca.AMARELO_SOL,
         borda="contorno", cor_borda=marca.GRAFITE, contorno=6, sombra=0,
         animacao="pop",
@@ -55,7 +55,7 @@ ESTILOS: dict[str, EstiloLegenda] = {
         borda="contorno", cor_borda=marca.PRETO, contorno=4, sombra=2, opacidade_sombra=0.6,
     ),
     "impacto": EstiloLegenda(
-        fonte=marca.FONTE_TITULO, negrito=True, tamanho=96,
+        fonte=marca.FONTE_IMPACTO, negrito=True, tamanho=88,  # Black é mais larga: 88 ~ o 96 de antes
         cor_texto=marca.BRANCO, cor_destaque=marca.AMARELO_SOL,  # azul tinha pouco contraste no grafite
         borda="contorno", cor_borda=marca.GRAFITE, contorno=8,
         animacao="pop", maiusculas=True, max_palavras=2,

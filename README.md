@@ -83,10 +83,10 @@ A lista fica em `CLIMAS`, em `editor_reels/config.py`: o enum do parâmetro, a v
 
 | estilo | fonte | texto | palavra falada | fundo | entrada |
 |---|---|---|---|---|---|
-| `neogen` (recomendado) | Space Grotesk Bold 78 | branco | amarelo-sol | contorno grafite 6 | pop |
+| `neogen` (recomendado) | Inter ExtraBold 76 | branco | amarelo-sol | contorno grafite 6 | pop |
 | `caixa` | Inter Bold 64 | branco | amarelo-sol | caixa azul da marca, 90% | fade |
 | `classico` | Inter SemiBold 62 | branco | sem destaque | contorno preto 4, sombra 2 | nenhuma |
-| `impacto` | Space Grotesk Bold 96, maiúsculas, até 2 palavras por frase | branco | amarelo-sol | contorno grafite 8 | pop |
+| `impacto` | Inter Black 88, maiúsculas, até 2 palavras por frase | branco | amarelo-sol | contorno grafite 8 | pop |
 
 - A palavra falada vira um evento ASS por palavra, com só ela colorida (sem `\k`). Nas pausas entre palavras a frase fica sem destaque; pausa menor que 0,12 s mantém a cor na palavra anterior, para não piscar.
 - `pop` (85% → 100% em 90 ms) e `fade` (80 ms) só na entrada da frase; nada de animação de saída.
@@ -98,9 +98,9 @@ Sem `estilo`, a legenda é a de antes: texto cimento `#FCFAF6`, contorno ink `#1
 
 ## Áreas que a interface do Instagram cobre
 
-A legenda e os elementos novos (gancho, CTA, logo, janela de B-roll) seguem o guia de anúncios da Meta, a medida mais rígida entre as fontes de 2026: 14% do topo, 35% da base e 6% de cada lado, ou seja 269, 672 e 65 px em 1080x1920. Os botões da direita sobem até a linha dos 35%. As medidas para Reels orgânicos (por exemplo topo 210, base 310, direita 84 px) são mais folgadas e variam de fonte para fonte. Até a versão 0.3.1 a legenda usava 250 px no topo, 340 na base e 60 nos lados, e na base ficava dentro da faixa dos botões; desde a 0.3.2 ela sobe para a zona segura (MarginV 712: termina em y=1208).
+A legenda e os elementos novos (gancho, CTA, logo, janela de B-roll) seguem o guia de anúncios da Meta, a medida mais rígida entre as fontes de 2026: 14% do topo, 35% da base e 6% de cada lado, ou seja 269, 672 e 65 px em 1080x1920. Os botões da direita sobem até a linha dos 35%. As medidas para Reels orgânicos (por exemplo topo 210, base 310, direita 84 px) são mais folgadas e variam de fonte para fonte. Até a versão 0.3.1 a legenda usava 250 px no topo, 340 na base e 60 nos lados, e na base ficava dentro da faixa dos botões; na 0.3.2 ela subiu para a zona segura (MarginV 712: termina em y=1208). Desde a 0.3.4 o padrão é MarginV 560 (termina em y=1360, um pouco dentro da faixa dos botões, decisão do Kali); anúncio da Meta usa 712.
 
-Desde a 0.3.3, `margem_inferior` troca esse MarginV na posição base, de 180 a 1300 px (com `topo` ou `centro` dá erro). Abaixo de 712 a legenda entra na faixa dos botões, de propósito (decisão do Kali). Acima de 712 ela sobe: sem CTA, a margem vale no vídeo todo; com gancho ou CTA, as frases que caem no tempo deles voltam para 712, embaixo do CTA e da logo (que vão até y≈892) e longe do gancho. Com 712 ou menos nada se move.
+Desde a 0.3.3, `margem_inferior` troca esse MarginV na posição base, de 180 a 1300 px (com `topo` ou `centro` dá erro); o padrão é 560 e o anúncio da Meta usa 712. Abaixo de 712 a legenda entra na faixa dos botões, de propósito (decisão do Kali). Acima de 712 ela sobe: sem CTA, a margem vale no vídeo todo; com gancho ou CTA, as frases que caem no tempo deles voltam para a margem padrão (560), embaixo do CTA e da logo (que vão até y≈892) e longe do gancho. Com 712 ou menos nada se move.
 
 ## Efeitos
 
@@ -114,7 +114,7 @@ Desde a 0.3.3, `margem_inferior` troca esse MarginV na posição base, de 180 a 
 
 Parâmetros do `legendar`, no mesmo `.ass` da legenda e na mesma passada do FFmpeg (libass + `overlay` da logo), em `editor_reels/textos.py`.
 
-- `gancho`: `{texto, destaque, duracao (padrão 3 s)}`. No alto da área segura (a partir do y=300), Space Grotesk Bold 100, branco com contorno grafite e sombra suave, a palavra de `destaque` em amarelo-sol. Entra com pop (80% → 100% em 150 ms) e sai com fade de 250 ms.
+- `gancho`: `{texto, destaque, duracao (padrão 3 s)}`. No alto da área segura (a partir do y=300), Inter ExtraBold 97 (a mesma fonte da legenda neogen), branco com contorno grafite e sombra suave, a palavra de `destaque` em amarelo-sol. Entra com pop (80% → 100% em 150 ms) e sai com fade de 250 ms.
 - `cta`: `{texto, inicio}`. Mesmo estilo, no centro da zona segura (base do texto em y=740), até o fim do vídeo. Sem `inicio`, entra nos últimos 3 s (nunca antes do fim do gancho). Só texto: nada de caixa ou cara de botão.
 - `logo=True`: a logo branca horizontal (`marca/neogen-logo-horizontal-branco.png`), 480 px, centralizada logo abaixo do CTA (y=790), acima da legenda de base, entrando com fade de 0,4 s. Pede `cta`. Sem marca d'água no vídeo todo.
 - A legenda nunca cai em cima dos textos: com `posicao=topo` durante o gancho, ou `posicao=centro` durante o CTA, só aquelas frases descem para a base. Na base (o padrão) não há conflito.
@@ -127,11 +127,11 @@ Parâmetros do `legendar`, no mesmo `.ass` da legenda e na mesma passada do FFmp
 1. Frames a 4 por segundo, em 270x480 e cinza. Nitidez = variância do Laplaciano, em numpy (sem OpenCV). Frames abaixo de metade da mediana de nitidez são descartados como borrados. O vídeo, sem 0,3 s em cada ponta, é dividido em 4 faixas, e o frame mais nítido de cada uma vira candidato; faixa toda borrada é completada com o frame nítido mais distante dos já escolhidos.
 2. A folha de contato `previa-capa-candidatos-vN.jpg` mostra os 4, com o número e o segundo de cada um.
 3. `momento` escolhe o segundo; sem ele, vai o candidato mais nítido. `capa-frame.png` é esse frame limpo, 1080x1920, para o Claude montar outras versões no canvas de design.
-4. Com `titulo` (até 5 palavras; `destaque` é uma palavra dele, em amarelo-sol), `capa.png` sai desenhada com o Pillow: título em Space Grotesk com contorno grafite e sombra, degradê escuro suave atrás, logo pequena (260 px, `logo=True`, o padrão). Tudo dentro da área 3:4 do centro (1080x1440, y de 240 a 1680), porque o grid do perfil corta o 9:16; fora dela a capa é igual ao frame. Sem a logo em `marca/`, a capa sai sem logo e avisa.
+4. Com `titulo` (até 5 palavras; `destaque` é uma palavra dele, em amarelo-sol), `capa.png` sai desenhada com o Pillow: título em Inter ExtraBold com contorno grafite e sombra, degradê escuro suave atrás, logo pequena (260 px, `logo=True`, o padrão). Tudo dentro da área 3:4 do centro (1080x1440, y de 240 a 1680), porque o grid do perfil corta o 9:16; fora dela a capa é igual ao frame. Sem a logo em `marca/`, a capa sai sem logo e avisa.
 
 ## Cores e fontes da marca
 
-Num lugar só, `editor_reels/marca.py`, para a legenda, os textos, a capa e os gráficos: azul da logo `#1F4FC8`, amarelo-sol `#FFC93C`, grafite `#1B1A18`, cimento `#FCFAF6`. As fontes ficam em `fontes/` (Space Grotesk Bold, Inter Bold e Inter SemiBold), passadas para a libass por `fontsdir` e para o Pillow pelo caminho do arquivo; a legenda não depende de fonte do sistema.
+Num lugar só, `editor_reels/marca.py`, para a legenda, os textos, a capa e os gráficos: azul da logo `#1F4FC8`, amarelo-sol `#FFC93C`, grafite `#1B1A18`, cimento `#FCFAF6`. Tudo em Inter desde a 0.3.4 (a Space Grotesk saiu): ExtraBold na legenda neogen, na legenda simples sem `estilo`, no gancho, no CTA e no título da capa; Black no impacto; Bold no caixa; SemiBold no classico. As fontes ficam em `fontes/`, instaladas no fontconfig da imagem e passadas para a libass por `fontsdir` (ela acha cada peso pelo nome da família: "Inter ExtraBold", "Inter Black") e para o Pillow pelo caminho do arquivo. A imagem não instala o pacote `fonts-inter`, que tem arquivos com os mesmos nomes.
 
 As logos ficam em `marca/`: os SVGs que o Kali mandou (horizontal, empilhada e símbolo, nas versões colorida, branco com bolinha azul, branco com bolinha grafite e mono) e um PNG de cada, com fundo transparente, convertido com `inkscape <arquivo>.svg --export-type=png --export-width=1200`. Vídeo e capa usam `neogen-logo-horizontal-branco.png` (a bolinha grafite some sobre vídeo escuro). O nome fica em `marca.LOGO_BRANCA_HORIZONTAL`.
 
@@ -238,5 +238,5 @@ O código já tem o lugar delas (`editor_reels/fases/`). Cada etapa grava um MP4
 - faster-whisper: MIT. FastMCP: Apache 2.0. google-api-python-client e google-auth: Apache 2.0. uvicorn: BSD.
 - Pillow (capa): MIT-CMU (HPND). numpy (cor, efeitos, capa): BSD.
 - FFmpeg do Debian (com libx264, GPL): usado como programa separado num servidor privado, sem distribuição.
-- Space Grotesk e Inter (em `fontes/`): SIL Open Font License, textos em `fontes/OFL-SpaceGrotesk.txt` e `fontes/OFL-Inter.txt` (Inter 4.1, de github.com/rsms/inter). O pacote `fonts-inter` continua no Dockerfile, mas a legenda usa os arquivos de `fontes/`.
+- Inter (em `fontes/`: Bold, SemiBold, ExtraBold e Black): SIL Open Font License, texto em `fontes/OFL-Inter.txt` (Inter 4.1, de github.com/rsms/inter).
 - Nenhum trecho do OpenShorts foi copiado; ele serviu só de referência de arquitetura. Fora do projeto: WhisperX (pede GPU) e YOLOv8 (AGPL).

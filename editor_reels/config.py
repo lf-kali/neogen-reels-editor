@@ -49,7 +49,7 @@ class Legenda:
     """Estilo da legenda queimada. Cores em #RRGGBB."""
 
     fonte: str = marca.FONTE_TITULO
-    tamanho: int = 78
+    tamanho: int = 76  # Inter ExtraBold 76 ~ Space Grotesk Bold 78 de antes
     cor_texto: str = marca.CIMENTO
     cor_contorno: str = marca.GRAFITE
     cor_destaque: str = marca.AZUL  # só usada se destacar_palavra=True

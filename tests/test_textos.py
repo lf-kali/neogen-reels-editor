@@ -32,7 +32,7 @@ def test_sem_textos_o_ass_nao_muda():
 
 def test_gancho_com_pop_fade_e_destaque_amarelo():
     ass = _ass(gancho=Gancho("Bateria ESTUFADA? Olha isso", destaque="estufada", duracao=2.5))
-    assert "Style: Gancho,Space Grotesk,100," in ass
+    assert "Style: Gancho,Inter ExtraBold,97," in ass
     gancho = [d for d in _dialogos(ass) if ",Gancho," in d][0]
     assert gancho.startswith("Dialogue: 2,0:00:00.00,0:00:02.50,Gancho")
     assert r"\fscx80\fscy80\t(0,150,\fscx100\fscy100)" in gancho and r"\fad(0,250)" in gancho
@@ -180,8 +180,8 @@ def test_margem_alta_so_com_cta_move_so_o_fim():
     assert por_inicio["0:00:07.00"] == "NeoGenBase"
 
 
-@pytest.mark.parametrize("margem", [180, 500, 712])
+@pytest.mark.parametrize("margem", [None, 180, 500, 560, 712])
 def test_margem_baixa_ou_padrao_nao_move_nada(margem):
     ass = _ass_margem(margem, gancho=Gancho("Olha", duracao=1.5), cta=Cta("Chama", inicio=6.5))
-    assert _margens(ass)["NeoGen"] == margem and "NeoGenBase" not in _margens(ass)
+    assert _margens(ass)["NeoGen"] == (margem or legenda.MARGEM_BASE) and "NeoGenBase" not in _margens(ass)
     assert set(_estilos_por_inicio(ass).values()) == {"NeoGen"}
