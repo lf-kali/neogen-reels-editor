@@ -5,7 +5,7 @@ Situação em 16/12/2026. Este relatório resume como a fase 4 foi dividida, ond
 ## 1. Resumo
 
 - **PR A (0.4.0): concluído.** Entregou `camadas.json`, o motor HTML e o `compor`. Está no ar na revisão `editor-reels-00017-xvc` e entrou na `main` pelo PR #10.
-- **PR B (0.4.1): implementado, em revisão.** Texto e logo pelo ffmpeg (decisão do Kali, seção 4), 11 modos de mesclagem, `camada_html` e a prévia composta, na branch `feat/fase4-pr-b`. Falta a revisão adversarial, o PR e o deploy com o ok do Kali.
+- **PR B (0.4.1): concluído.** Texto e logo pelo ffmpeg (decisão do Kali, seção 4), 11 modos de mesclagem, `camada_html` e a prévia composta. No ar na revisão `editor-reels-00018-sxs` e na `main` pelo PR #11.
 - **PRs C e D: ainda não começaram.**
 
 ## 2. Divisão em 4 PRs
@@ -15,7 +15,7 @@ A fase segue a ordem de implementação da seção 11 do pedido. Ela foi partida
 | PR | Versão | Itens da seção 11 | Conteúdo | Estado |
 |---|---|---|---|---|
 | A | 0.4.0 | 1 a 3 | `camadas.json`, `listar_camadas`, `remover_camada`, motor HTML (contrato, transparência, cache, travas), `compor` com camadas normais, `grao` e prévia | No ar e na `main` |
-| B | 0.4.1 | 4 a 7 | `camada_texto` e `camada_logo` pelo ffmpeg (libass e PNG oficial), modos de mesclagem com o teste de ouro, `camada_html` com `previa_quadro` | Implementado, em revisão |
+| B | 0.4.1 | 4 a 7 | `camada_texto` e `camada_logo` pelo ffmpeg (libass e PNG oficial), modos de mesclagem com o teste de ouro, `camada_html` com `previa_quadro` | No ar e na `main` |
 | C | 0.4.2 | 8 e 9 | `grafico_animado` (número, barras, lista) em HTML e `tratar_audio` com `modo_trilha="constante"` | Não começou |
 | D | 0.4.3 | 10 | `camada_midia` e a migração da seção 13: gancho, CTA e logo saem do `legendar`, e o B-roll em janela sai do `aplicar_efeitos` | Não começou |
 
@@ -97,6 +97,7 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 | 16/12/2026 | `camada_html` com `modo="tela_cheia"`: o servidor põe um fundo sólido atrás da cena (`cor_fundo`, padrão grafite) |
 | 16/12/2026 | Área de proteção da logo: fica dentro da área segura (pela grade); se encostar numa `camada_texto` no mesmo intervalo, avisa sem mover. Símbolo sozinho com mínimo de 24 px de altura |
 | 16/12/2026 | Medida de desempenho no Cloud Run na pasta `2026-12-13-reels-teste` |
+| 16/12/2026 | Deploy da 0.4.1 e merge do PR #11; antes do PR C, resolver os campos que não voltam ao padrão depois de editados |
 | 16/12/2026 | Aceito o risco do Chromium com `--no-sandbox` (padrão do Playwright; o sandbox pede recursos que o Cloud Run não garante) |
 
 ## 5. O que foi feito, o que está em curso e o que falta
@@ -126,7 +127,8 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 
 ### 5.3 Ainda vai ser feito
 
-- **PR B:** revisão adversarial, PR e deploy com o ok do Kali. Os testes das camadas já rodaram dentro da imagem (ffmpeg 7.1.6) e passam.
+- **Antes do PR C (pedido do Kali, 16/12/2026):** fazer os campos editados (`largura_max`, `alinhamento`, `estatico_a_partir` e os outros) poderem voltar ao padrão.
+- **Medida de desempenho** na pasta `2026-12-13-reels-teste`.
 - **PR C:** `grafico_animado` e `tratar_audio` com `modo_trilha="constante"`, portando o `mixar.py` da skill `motion-neogen`.
 - **PR D:** `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela, com o período de transição em que os parâmetros antigos ainda funcionam e avisam.
 - **Metas que faltam medir:**
