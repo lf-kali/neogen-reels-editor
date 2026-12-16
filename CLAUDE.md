@@ -63,7 +63,7 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e, n
   - Versão 0.3.4 (15/12/2026, revisão `editor-reels-00016-glz`, PR #8): tudo em Inter (a Space Grotesk saiu) e margem padrão da legenda 560.
   - Sessão 3: gráficos animados. Virou parte da fase 4 (em HTML, sem Manim).
 - Fase 4 (edição em camadas), em 4 PRs, cada um com versão e deploy depois do ok do Kali:
-  - PR A (versão 0.4.0, branch `feat/fase4-camadas`): `camadas.json`, motor HTML, `compor`. Em andamento.
+  - PR A (16/12/2026, versão 0.4.0, revisão `editor-reels-00017-xvc`, PR #10, branch `feat/fase4-camadas`): `camadas.json`, motor HTML, `compor`, teto de memória do Chromium e aviso de compor desatualizado. No ar; o PR ainda precisa do merge na `main`.
   - PR B (0.4.1): `camada_texto`, `camada_logo`, modos de mesclagem e `camada_html`.
   - PR C (0.4.2): `grafico_animado` e `tratar_audio` com `modo_trilha="constante"`.
   - PR D (0.4.3): `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela para camadas.
@@ -87,4 +87,16 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e, n
 
 ## Débitos conhecidos
 
+- Fase 4, achados das revisões do PR A que ficaram para depois (16/12/2026; nenhum virou falha reproduzida, detalhes no comentário do PR #10):
+  - O `VigiaMemoria` acha o Chromium pelo nome do processo (`chrom` no `comm`, hoje `chrome-headless`). Se o nome mudar, ele fica cego sem avisar. Conferir sempre que atualizar o Playwright (fixado em 1.66.0; o `test_memoria_demais_derruba_o_render` pega a mudança). Ideia: filtrar pelo `exe` dentro de `PLAYWRIGHT_BROWSERS_PATH`, ou tratar "render rodando sem nenhum processo do Chromium" como erro.
+  - Uma exceção que não seja `OSError` dentro do vigia (ex.: `comm` com bytes estranhos) mata a thread em silêncio, e o render segue sem teto. Proteger o laço com `try/except Exception`.
+  - O `except Exception` do `renderizar` resume qualquer falha (ffmpeg ausente, bug, disco cheio) como "O navegador da camada falhou". Pôr a classe da exceção na mensagem, ou converter só os erros do Playwright.
+  - O vigia mata todos os Chromium do processo, não só os do render dele. Isso é seguro enquanto a fila de trabalhos for serial (um worker); revisar se um dia houver renders em paralelo. Um prazo menor que 1 s aparece como "passou de 0 s".
+  - O prazo de 600 s do `compor` cobre só os quadros: não conta os 30 s de abertura da página nem o fechamento do navegador.
+  - O Chromium roda com `--no-sandbox` (padrão do Playwright). É um risco aceito: o corpo é escrito pelo Claude e não tem rede.
+  - Faltam os textos de licença (OFL) da Inter 400 e da Space Grotesk 700 em `editor_reels/motor/fontes/` (vieram da skill `motion-neogen` sem eles). Pôr o `OFL.txt` de cada uma ao lado dos woff2.
+- Fase 4, metas da seção 10 do pedido que ainda não foram medidas no Cloud Run:
+  - Desempenho: uma `camada_texto` de 3 s com entrada `sobe` renderiza em menos de 5 s, e o `compor` de um Reels de 30 s com 4 camadas termina em menos de 60 s. Até agora só há medida local, na imagem com `--memory 4g`: 2,2 a 2,35 s para os 15 quadros de entrada de um texto de 3 s. Medir no serviço quando a `camada_texto` existir (PR B), numa pasta de teste do Drive combinada com o Kali, porque a medida grava `_editor/camadas.json` na pasta.
+  - Mesclagem (teste de ouro, PR B): PSNR acima de 40 dB contra o `mix-blend-mode` do Chromium em multiply, screen, overlay, darken e lighten; nos outros modos, registrar o valor e avisar abaixo de 30 dB.
+  - Áudio constante (PR C): com a trilha "All Night Dance" e o vídeo "Vamos até você", bater a referência do `mixar.py` (-14,6 LUFS integrado, pico em -1,8 dBFS) com margem de ±0,3 LUFS. Os dois arquivos estão no Drive; o vídeo, em `NeoGen Posts/1 - A revisar/2026-12-15-reels-vamos-ate-voce` (ou em `2 - Aprovados`).
 - Legenda (casos raros, baixa prioridade): texto que termina numa palavra de ligação sozinha depois de pausa, com a linha anterior também terminando em ligação, sai "numa dos" | "as"; uma palavra que abre frase fica sozinha quando a frase seguinte já tem 5 palavras ("Pronto." | "E" | "agora vamos trocar a tela."); frase de uma palavra com menos de 0,3 s pode encostar no início da seguinte. No impacto (Inter Black 88, maiúsculas), uma palavra única muito longa passa da largura útil de ~870 px ("ELETRODOMÉSTICOS" ~951 px, já invade os 65 px laterais da Meta); a legenda não reduz o tamanho sozinha (a Space Grotesk 96 tinha o mesmo problema).
