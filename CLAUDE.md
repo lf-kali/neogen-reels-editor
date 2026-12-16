@@ -58,7 +58,7 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e, n
   - Sessão 1 (concluída em 14/12/2026, versão 0.3.0, revisão `editor-reels-00010-r7x`): estilos de legenda (neogen, caixa, classico, impacto; o impacto destaca em amarelo, porque o azul tinha pouco contraste no grafite) e tempo das palavras no vídeo montado (`falas_montadas`, com a correção do desvio de ~26 ms por corte no `montar`).
   - Entre as sessões 1 e 2 (15/12/2026, versão 0.3.1, revisão `editor-reels-00013-8lq`): correção do travamento 429 (PR #2) e 7 moods de trilha no `tratar_audio` (PR #3).
   - Sessão 2 (concluída em 15/12/2026, versão 0.3.2, revisão `editor-reels-00014-mg2`, PR #5): `aplicar_efeitos` (zoom e B-roll), gancho, CTA e logo no `legendar`, `fazer_capa`. Logos em `marca/` (SVGs do Kali + PNG de cada).
-  - Depois da sessão 2 (15/12/2026, versão 0.3.3): `margem_inferior` no `legendar`.
+  - Depois da sessão 2 (15/12/2026, versão 0.3.3, revisão `editor-reels-00015-wlp`, PR #6): `margem_inferior` no `legendar`.
   - Versão 0.3.4 (15/12/2026): tudo em Inter (a Space Grotesk saiu) e margem padrão da legenda 560.
   - Sessão 3: gráficos animados.
 
