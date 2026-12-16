@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 
 from .pastas import SUB_EDITOR, Pasta
@@ -30,8 +31,8 @@ Z_PADRAO = {"html": 10, "midia": 15, "grafico": 20, "texto": 30, "logo": 40}
 MESCLAS = {
     "normal": None, "multiply": "multiply", "screen": "screen", "overlay": "overlay",
     "darken": "darken", "lighten": "lighten", "difference": "difference", "exclusion": "exclusion",
-    "soft-light": "softlight", "hard-light": "hardlight", "color-dodge": "colordodge",
-    "color-burn": "colorburn",
+    "soft-light": "softlight", "hard-light": "hardlight", "color-dodge": "dodge",
+    "color-burn": "burn",
 }
 MESCLAS_FORA = ("hue", "saturation", "color", "luminosity")
 PREFIXO_RENDER = "camada-"
@@ -66,6 +67,8 @@ def validar(camada: dict) -> None:
     """Confere os campos comuns de uma camada (os params são conferidos pela ferramenta de cada tipo)."""
     if camada["tipo"] not in TIPOS:
         raise ValueError(f"Tipo de camada {camada['tipo']!r} não existe. Use um destes: {', '.join(TIPOS)}.")
+    if not (math.isfinite(camada["inicio"]) and math.isfinite(camada["fim"])):
+        raise ValueError("Os tempos da camada precisam ser números finitos (segundos do vídeo montado).")
     if not 0 <= camada["inicio"] < camada["fim"]:
         raise ValueError(f"Tempo da camada inválido: início {camada['inicio']} e fim {camada['fim']} "
                          "(o início vem antes do fim, a partir de 0).")
@@ -128,7 +131,7 @@ def ordenadas(camadas: list[dict]) -> list[dict]:
 
 
 def _texto_curto(params: dict) -> str:
-    for chave in ("texto", "arquivo", "montagem", "tipo_grafico", "descricao"):
+    for chave in ("texto", "arquivo", "montagem", "tipo_grafico", "descricao", "cena"):
         if params.get(chave):
             valor = str(params[chave]).replace("\n", " / ")
             return valor if len(valor) <= 40 else valor[:39] + "…"

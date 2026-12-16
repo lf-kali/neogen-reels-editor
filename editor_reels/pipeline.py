@@ -14,15 +14,17 @@ servidor reiniciar, e saem de lá no exportar.
 
 from __future__ import annotations
 
-import re
-import shutil
-import tempfile
 import time
-from contextlib import contextmanager
 from typing import Callable
 from pathlib import Path
 
-from . import camadas, cortes, exportar, fases, legenda, motor_html, textos, transcricao, video
+from . import camadas, cortes, exportar, fases, ferramentas_camadas, legenda, textos, transcricao, video
+from .apoio import ARQ_ESTADO
+from .apoio import apagar_previas as _apagar_previas
+from .apoio import estado as _estado
+from .apoio import gravar_previa as _gravar_previa
+from .apoio import previas as _previas  # noqa: F401 (usado pelos testes e por quem importava daqui)
+from .apoio import temp as _temp
 from .config import CLIMAS, Config
 from .fases import audio, capa, compor as compositor, cor, efeitos
 from .pastas import SUB_EDITOR, ErroPasta, Pasta, videos_brutos
@@ -30,7 +32,6 @@ from .trabalhos import Progresso
 
 ARQ_TRANSCRICAO = "transcricao.json"
 ARQ_MONTAGEM = "montagem.json"
-ARQ_ESTADO = "estado.json"
 # Cada prévia é gravada como <nome>-vN.mp4: nome novo a cada versão, para o Drive
 # não mostrar a versão antiga enquanto processa o vídeo novo.
 PREVIA_CORTES = "previa-cortes"
@@ -48,41 +49,6 @@ CAPA = "capa.png"
 CAPA_FRAME = "capa-frame.png"
 FINAL = "01.mp4"
 FINAL_SO_VOZ = "01-so-voz.mp4"
-
-
-@contextmanager
-def _temp(cfg: Config):
-    cfg.pasta_trabalho.mkdir(parents=True, exist_ok=True)
-    d = Path(tempfile.mkdtemp(dir=cfg.pasta_trabalho))
-    try:
-        yield d
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
-
-
-def _estado(pasta: Pasta) -> dict:
-    return pasta.ler_json(ARQ_ESTADO) or {"etapas": {}}
-
-
-def _previas(pasta: Pasta, base: str, ext: str = "mp4") -> list[tuple[str, int]]:
-    """Prévias de um tipo na pasta, com o número da versão (0 = nome antigo, sem número)."""
-    padrao = re.compile(rf"^{re.escape(base)}(?:-v(\d+))?\.{ext}$")
-    achadas = ((a.nome, padrao.match(a.nome)) for a in pasta.listar())
-    return [(nome, int(m.group(1) or 0)) for nome, m in achadas if m]
-
-
-def _gravar_previa(pasta: Pasta, local: Path, base: str, ext: str = "mp4", mime: str = "video/mp4") -> str:
-    """Grava a prévia com o próximo número de versão e manda as anteriores para a lixeira."""
-    antigas = _previas(pasta, base, ext)
-    versao = max((v for _, v in antigas), default=0) + 1
-    link = pasta.gravar(local, f"{base}-v{versao}.{ext}", mime).link
-    for nome, _ in antigas:
-        pasta.apagar(nome)
-    return link
-
-
-def _apagar_previas(pasta: Pasta, base: str, ext: str = "mp4") -> list[str]:
-    return [nome for nome, _ in _previas(pasta, base, ext) if pasta.apagar(nome)]
 
 
 def _apagar_capa(pasta: Pasta) -> list[str]:
@@ -398,63 +364,6 @@ def remover_camada(pasta: Pasta, cid: str) -> dict:
             "proximo_passo": "Rode compor para atualizar a prévia (a camada removida sai só quando o compor rodar)."}
 
 
-def _renders_das_camadas(cfg: Config, pasta: Pasta, doc: dict, duracao: float, tmp: Path,
-                         progresso: Progresso) -> tuple[dict, list[compositor.Entrada], list[str], list[str]]:
-    """Renders de todas as camadas que caem dentro do vídeo (com cache). Devolve o documento com os
-    renders atualizados, as entradas do compositor, os avisos e os renders antigos a apagar."""
-    base_html = motor_html.pagina_base(cfg.pasta_fontes, cfg.pasta_marca)
-    entradas, avisos, antigos, por_id = [], [], [], {}
-    limite = time.monotonic() + compositor.RENDER_TOTAL_S
-
-    def doc_atual() -> dict:
-        return {**doc, "camadas": [por_id.get(c["id"], c) for c in doc["camadas"]]}
-
-    for camada in camadas.ordenadas(doc["camadas"]):
-        if camada["inicio"] >= duracao - 1e-3:
-            avisos.append(f"A camada {camada['id']} começa em {camada['inicio']:.2f} s, depois do fim do vídeo "
-                          f"({duracao:.2f} s): ficou de fora.")
-            continue
-        try:
-            restante = limite - time.monotonic()
-            if restante <= 0:
-                raise motor_html.ErroCamada(f"os renders do compor passaram de {compositor.RENDER_TOTAL_S:.0f} s "
-                                            "no total; as camadas já prontas ficaram em cache, rode compor de novo.")
-            camada_nova, entrada, antigo = compositor.garantir_render(pasta, base_html, camada, tmp, progresso,
-                                                                      restante)
-        except Exception as e:
-            # Guarda o cache das camadas que já renderizaram antes de devolver o erro, seja qual for.
-            _gravar_camadas(pasta, doc_atual(), antigos)
-            if isinstance(e, motor_html.ErroCamada):
-                raise ValueError(f"Camada {camada['id']}: {e}") from e
-            raise
-        por_id[camada["id"]] = camada_nova
-        entradas.append(entrada)
-        antigos += [antigo] if antigo else []
-        avisos += _avisos_de_tempo(camada_nova, entrada, duracao)
-    return doc_atual(), entradas, avisos, antigos
-
-
-def _gravar_camadas(pasta: Pasta, doc: dict, antigos: list[str]) -> None:
-    """Grava o camadas.json e só depois manda os renders antigos para a lixeira (o documento nunca aponta
-    para arquivo apagado)."""
-    camadas.gravar(pasta, doc)
-    for nome in antigos:
-        pasta.apagar(nome, sub=SUB_EDITOR)
-
-
-def _avisos_de_tempo(camada: dict, entrada: compositor.Entrada, duracao: float) -> list[str]:
-    avisos = []
-    fim = min(camada["fim"], duracao)
-    if camada["fim"] > duracao + 1e-3:
-        avisos.append(f"A camada {camada['id']} vai até {camada['fim']:.2f} s, mas o vídeo acaba em "
-                      f"{duracao:.2f} s: foi cortada no fim.")
-    if not entrada.estatico and camada["inicio"] + entrada.duracao_arquivo < fim - 0.05:
-        some = camada["inicio"] + entrada.duracao_arquivo
-        avisos.append(f"A animação da camada {camada['id']} acaba em {some:.2f} s, antes do fim dela "
-                      f"({fim:.2f} s): ela some nesse ponto. Use estaticoAPartir para segurar o último quadro.")
-    return avisos
-
-
 def compor(cfg: Config, pasta: Pasta, progresso: Progresso, grao: int = 0) -> dict:
     if not 0 <= grao <= compositor.GRAO_MAX:
         raise ValueError(f"grao vai de 0 a {compositor.GRAO_MAX}.")
@@ -471,9 +380,9 @@ def compor(cfg: Config, pasta: Pasta, progresso: Progresso, grao: int = 0) -> di
         origem = tmp / "origem.mp4"
         if not pasta.baixar_nome(estado["etapas"][origem_etapa]["arquivo"], origem, sub=SUB_EDITOR):
             raise ValueError(f"Não achei o vídeo da etapa {origem_etapa} em _editor/. Rode a etapa de novo.")
-        doc, entradas, avisos, antigos = _renders_das_camadas(cfg, pasta, doc, video.sondar(origem).duracao, tmp,
-                                                              progresso)
-        _gravar_camadas(pasta, doc, antigos)  # o cache vale mesmo se a composição falhar depois
+        doc, entradas, avisos, antigos, ajustes = ferramentas_camadas.entradas_do_compor(
+            cfg, pasta, doc, origem, video.sondar(origem).duracao, tmp, progresso)
+        ferramentas_camadas.gravar_camadas(pasta, doc, antigos)  # o cache vale mesmo se a composição falhar depois
         progresso(f"compondo {len(entradas)} camada(s)" + (f" com grão {grao}" if grao else ""))
         saida = tmp / "compor.mp4"
         compositor.compor(origem, saida, entradas, grao)
@@ -492,7 +401,7 @@ def compor(cfg: Config, pasta: Pasta, progresso: Progresso, grao: int = 0) -> di
         "previa": link,
         "base": origem_etapa,
         "camadas_aplicadas": [camadas.resumo(e.camada) for e in entradas],
-        "ajustes": [a for e in entradas for a in e.camada.get("params", {}).get("ajustes", [])],
+        **({"ajustes": ajustes} if ajustes else {}),
         **({"grao": grao} if grao else {}),
         **extra,
         **({"avisos": avisos} if avisos else {}),
@@ -684,6 +593,7 @@ def exportar_final(cfg: Config, pasta: Pasta, progresso: Progresso, limpar: bool
         for base in PREVIA_DA_ETAPA.values():
             limpos += _apagar_previas(pasta, base)
         limpos += _apagar_previas(pasta, PREVIA_CAPA, "jpg")
+        limpos += _apagar_previas(pasta, ferramentas_camadas.PREVIA_QUADRO, "png")
         for nome in (*INTERMEDIARIOS, *camadas.arquivos_de_render(pasta)):
             if pasta.apagar(nome, sub=SUB_EDITOR):
                 limpos.append(f"{SUB_EDITOR}/{nome}")
