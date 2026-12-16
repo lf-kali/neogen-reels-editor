@@ -66,9 +66,13 @@ Editor de Reels da NeoGen. Fluxo:
 2. aplicar_cor -> o Kali aprova a prévia.
 3. aplicar_efeitos (zoom de ênfase e B-roll de broll/; sem prévia, segue direto).
 4. tratar_audio (sem prévia, segue direto).
-5. legendar, com gancho, cta e logo (opcionais) -> fazer_capa -> mostre a prévia da legenda e a
-   capa juntas, numa parada só, e espere o ok.
-6. exportar (grava 01.mp4 na pasta do Reels; a capa.png fica).
+5. Camadas (opcionais): elementos por cima do vídeo, guardados em _editor/camadas.json sem
+   queimar nada. listar_camadas mostra o que há; remover_camada tira uma. Mexer em camada não
+   invalida nenhuma etapa: depois rode compor, que junta as camadas sobre o vídeo e grava
+   previa-camadas-vN.mp4 (grao de 0 a 15 põe grão de filme). Mostre a prévia e espere o ok.
+6. legendar, com gancho, cta e logo (opcionais) -> fazer_capa -> mostre a prévia da legenda e a
+   capa juntas, numa parada só, e espere o ok. A legenda fica sempre por cima das camadas.
+7. exportar (grava 01.mp4 na pasta do Reels; a capa.png fica).
 Sempre mostre o link da prévia e espere o ok antes de seguir. Cor, efeitos, áudio,
 textos e capa são opcionais. Refazer uma etapa invalida as seguintes: se o
 resultado trouxer etapas_para_refazer, rode essas etapas de novo, na ordem (a capa
@@ -78,7 +82,8 @@ pasta_id é o id (ou o link) da pasta do Reels em NeoGen Posts/1 - A revisar, qu
 tem a subpasta bruto/ com os takes (e broll/ com imagens de cobertura, se houver).
 O cortar devolve falas_montadas: as falas já no tempo do vídeo montado
 (palavra@segundo); use esses tempos, não os da transcrição, para marcar gancho,
-CTA, zooms e coberturas. Na legendar, prefira estilo="neogen" (padrão da marca);
+CTA, zooms, coberturas e camadas. Se um cortar novo devolver camadas_para_revisar, confira
+essas camadas: os tempos mudaram e nenhuma foi apagada. Na legendar, prefira estilo="neogen" (padrão da marca);
 caixa, classico e impacto são as outras opções. Sem estilo sai a legenda simples.
 margem_inferior (só na base) sobe ou desce a legenda; o padrão é 560 px; anúncio da Meta usa 712.
 A capa: fazer_capa devolve uma folha de contato com 4 candidatos; o frame limpo
@@ -163,7 +168,8 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         with trava_abrir:
             abrindo["n"] -= 1
 
-    async def abrir_sem_bloquear(tipo: str, pasta_id: str, prazo: float) -> pastas.Pasta:
+    async def abrir_sem_bloquear(tipo: str, pasta_id: str, prazo: float, depois=None):
+        """Abre a pasta no pool (e, com depois, roda depois(pasta) na mesma thread: leitura curta)."""
         with trava_abrir:
             if abrindo["n"] >= THREADS_ABRIR:
                 log.warning("%s: %d aberturas presas no Drive; recusando %s", tipo, abrindo["n"], pasta_id)
@@ -171,7 +177,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
                                 "Tente de novo em um minuto.")
             abrindo["n"] += 1
         try:
-            tarefa = pool_abrir.submit(abrir, pasta_id)
+            tarefa = pool_abrir.submit(lambda: (depois or (lambda pasta: pasta))(abrir(pasta_id)))
         except BaseException:  # ex.: "can't start new thread" sem memória: a vaga reservada volta
             liberar_vaga(None)
             raise
@@ -298,6 +304,37 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
                                                       so_voz),
             esperar_segundos)
 
+    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
+    async def listar_camadas(pasta_id: str) -> dict:
+        """Lista as camadas da pasta (id, tipo, início e fim no vídeo montado, z, mescla e um
+        resumo de uma linha), na ordem de empilhamento: a de cima por último."""
+        def ler(pasta):
+            try:
+                return pipeline.listar_camadas(pasta)
+            except ValueError as e:
+                raise ToolError(str(e)) from e
+        return await abrir_sem_bloquear("listar_camadas", pasta_id, LIMITE_ABRIR, ler)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
+    async def remover_camada(pasta_id: str, id: str, esperar_segundos: float = 30) -> dict:
+        """Remove a camada de id dado (o render dela vai para a lixeira). Não invalida nenhuma
+        etapa: rode compor para atualizar a prévia."""
+        return await iniciar_e_esperar(
+            "remover_camada", pasta_id, lambda pasta, prog: pipeline.remover_camada(pasta, id), esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def compor(
+        pasta_id: str,
+        grao: Annotated[int, Field(ge=0, le=15)] = 0,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Junta todas as camadas sobre o vídeo base mais recente (áudio, efeitos, cor ou montagem)
+        numa passada só e grava previa-camadas-vN.mp4. Camadas já renderizadas e sem mudança não
+        são refeitas. grao (0 a 15) põe grão de filme no vídeo inteiro. Rodar de novo invalida a
+        legenda e a capa (etapas_para_refazer). A legenda vem depois e fica por cima de tudo."""
+        return await iniciar_e_esperar(
+            "compor", pasta_id, lambda pasta, prog: pipeline.compor(cfg, pasta, prog, grao), esperar_segundos)
+
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def legendar(
         pasta_id: str,
@@ -351,7 +388,8 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         logo: bool = True,
         esperar_segundos: float = 50,
     ) -> dict:
-        """Capa do Reels a partir do vídeo antes da legenda (efeitos, cor ou montagem).
+        """Capa do Reels a partir do vídeo antes da legenda (compor, com as camadas; ou efeitos, cor ou
+        montagem).
         Acha os frames nítidos e grava a folha de contato previa-capa-candidatos-vN.jpg com 4
         candidatos e o segundo de cada um. momento escolhe o segundo (sem ele, o mais nítido).
         Grava sempre capa-frame.png (1080x1920, frame limpo, para o canvas de design) e, com
@@ -366,7 +404,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def exportar(pasta_id: str, limpar: bool = True, esperar_segundos: float = 50) -> dict:
         """Gera o 01.mp4 final (H.264 1080x1920, 30 fps, AAC, abaixo de 50 MB) na pasta
-        do Reels, a partir da etapa mais recente (legenda, áudio, efeitos, cor ou montagem). Se
+        do Reels, a partir da etapa mais recente (legenda, compor, áudio, efeitos, cor ou montagem). Se
         tratar_audio rodou com so_voz, grava também 01-so-voz.mp4. A capa.png fica. Com
         limpar=True, manda as prévias e os vídeos intermediários para a lixeira, menos quando
         a capa ficou para refazer (aí avisa: rode fazer_capa e exporte de novo)."""
