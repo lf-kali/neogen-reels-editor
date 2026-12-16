@@ -191,13 +191,17 @@ def test_filtro_normal_estatico_opacidade_e_grao(tmp_path):
     e1 = compositor.Entrada(_camada("c1", 0.4, 2.8), tmp_path / "a.webm", 0.3, True)
     e2 = compositor.Entrada(_camada("c2", 1.0, 5.0, opacidade=0.5), tmp_path / "b.webm", 4.0, False)
     f = compositor.filtro([e1, e2], 4.0, grao=6)
-    assert f == ("[1:v]format=rgba,setpts=PTS+0.4/TB,tpad=stop_mode=clone:stop_duration=2.2[c1];"
+    assert f == ("[1:v]format=rgba,tpad=stop_mode=clone:stop_duration=2.2,setpts=PTS+0.4/TB[c1];"
                  "[0:v][c1]overlay=enable='between(t,0.4,2.8)':eof_action=pass:format=auto[b1];"
                  "[2:v]format=rgba,setpts=PTS+1/TB,colorchannelmixer=aa=0.5[c2];"
                  "[b1][c2]overlay=enable='between(t,1,4)':eof_action=pass:format=auto[b2];"
                  "[b2]noise=alls=6:allf=t,format=yuv420p[vout]")
-    with pytest.raises(ValueError, match="multiply"):
-        compositor.filtro([compositor.Entrada(_camada("c3", 0, 1, mescla="multiply"), tmp_path / "c.webm", 1, False)],
+    # PR B: as mesclas do CSS entram (blend em gbrp); as de cor/matiz continuam de fora.
+    com_mescla = compositor.filtro(
+        [compositor.Entrada(_camada("c3", 0, 1, mescla="multiply"), tmp_path / "c.webm", 1, False)], 4.0)
+    assert "blend=all_mode=multiply" in com_mescla and "alphamerge" in com_mescla
+    with pytest.raises(ValueError, match="hue"):
+        compositor.filtro([compositor.Entrada(_camada("c3", 0, 1, mescla="hue"), tmp_path / "c.webm", 1, False)],
                           4.0)
 
 
@@ -329,9 +333,13 @@ def test_camada_que_falha_guarda_o_cache_das_anteriores(cortado, monkeypatch):
 def test_mescla_nao_suportada_falha_antes_de_renderizar(cortado, monkeypatch):
     cfg, _, pasta = cortado
     _criar(pasta, 0.5, 2.0, corpo_texto(total=10))
-    _criar(pasta, 0.5, 2.0, corpo_texto(total=10), mescla="multiply")
+    # PR B: multiply passou a valer; a logo continua só com mescla normal (regra da marca). Gravada à mão,
+    # como num camadas.json editado fora da ferramenta.
+    doc = camadas.ler(pasta)
+    logo = camadas.montar(doc, "logo", 0.5, 2.0, {"montagem": "horizontal"}, mescla="multiply")
+    camadas.gravar(pasta, camadas.salvar(doc, logo))
     monkeypatch.setattr(motor_html, "renderizar", lambda *a, **k: pytest.fail("renderizou antes de validar"))
-    with pytest.raises(ValueError, match="Camada c2: o modo de mesclagem 'multiply'"):
+    with pytest.raises(ValueError, match="Camada c2: a logo usa sempre mescla normal"):
         pipeline.compor(cfg, pasta, lambda _: None)
 
 

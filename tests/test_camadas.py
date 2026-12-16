@@ -77,6 +77,8 @@ def test_ids_novos_seguem_o_maior(pasta):
     ({"mescla": "hue"}, "não é suportado"),
     ({"mescla": "plus"}, "não existe"),
     ({"opacidade": 1.5}, "opacidade"),
+    ({"fim": float("inf")}, "números finitos"),
+    ({"inicio": float("nan")}, "números finitos"),
 ])
 def test_validacao(campos, erro):
     base = {"inicio": 0, "fim": 1, "mescla": "normal", "opacidade": 1}

@@ -1,15 +1,25 @@
-"""Compositor das camadas: junta os renders (WebM com transparência) sobre o vídeo base numa
-passada só de ffmpeg. O vídeo base é decodificado e codificado uma vez; o áudio é copiado.
+"""Compositor das camadas: junta as camadas sobre o vídeo base numa passada só de ffmpeg. O vídeo base é
+decodificado e codificado uma vez; o áudio é copiado. As camadas entram em ordem de z (e de início):
+cada uma é aplicada sobre o resultado das de baixo.
 
-Camada normal, para cada camada em ordem de z e início:
+Três jeitos de entrar:
+- webm (camada_html e as do motor HTML): WebM VP9 com transparência, lido com o decodificador
+  libvpx-vp9 (o nativo descarta a transparência). Camada estática segura o último quadro com tpad.
+- imagem (camada_logo): PNG em loop, com entrada e saída feitas no ffmpeg.
+- texto (camada_texto): .ass queimado pelo libass. Com mescla normal, direto no vídeo. Com as outras
+  mesclas, o libass desenha duas vezes sobre preto (cor e máscara em branco) e as duas viram uma camada
+  com transparência (alphamerge + unpremultiply), porque o libass não grava transparência.
 
-    [k:v]format=rgba,setpts=PTS+<inicio>/TB[,tpad=stop_mode=clone:stop_duration=<segurar>]
-         [,colorchannelmixer=aa=<opacidade>][ck];
-    [base][ck]overlay=enable='between(t,<inicio>,<fim>)':eof_action=pass:format=auto[base]
+Camada normal:
+    [c]...[ck]; [base][ck]overlay=enable='between(t,<inicio>,<fim>)':eof_action=pass:format=auto[base]
 
-O tpad só entra em camada estática (estatico_a_partir): o render tem só os quadros da entrada e o
-último quadro fica parado até o fim. O WebM é lido com o decodificador libvpx-vp9 (o nativo do
-ffmpeg descarta a transparência).
+Mesclagem (multiply, screen...): mistura em RGB (gbrap), recortada pela transparência da camada e
+multiplicada pela opacidade, e só então sobreposta no vídeo de baixo (sem convertê-lo):
+    [base]split[b1][b2]; [ck]split[cam][a]; [a]alphaextract,lut=c0=val*<op>[mask];
+    [b1]format=gbrap[g]; [cam]format=gbrap[rgb]; [g][rgb]blend=all_mode=<modo>[mist];
+    [mist][mask]alphamerge[mA]; [b2][mA]overlay=enable=...:format=auto[base]
+A camada da mesclagem começa no segundo 0 (quadros transparentes até o início), para o blend nunca
+esperar por ela.
 """
 
 from __future__ import annotations
@@ -18,77 +28,209 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .. import camadas, motor_html, video
+from .. import camada_logo, camadas, motor_html, video
 from ..pastas import SUB_EDITOR, Pasta
 
 GRAO_MAX = 15
 # Prazo para os renders de um compor inteiro (cada camada já tem os 300 s do motor): o worker de
 # trabalhos é um só. As camadas prontas ficam em cache e o próximo compor continua de onde parou.
 RENDER_TOTAL_S = 600.0
+TIPOS_ENTRADA = ("webm", "imagem", "texto")
+INVERTIDOS = ("dodge", "burn")  # modos do blend que pedem a camada como primeira entrada
 
 
 @dataclass(frozen=True)
 class Entrada:
     camada: dict
-    arquivo: Path
-    duracao_arquivo: float  # segundos de vídeo no WebM
-    estatico: bool
+    arquivo: Path  # webm, png da logo ou .ass do texto
+    duracao_arquivo: float = 0.0  # segundos de vídeo no WebM
+    estatico: bool = False
+    tipo: str = "webm"
+    mascara: Path | None = None  # .ass em branco do texto (mescla que não é normal)
+    geometria: tuple[int, int, int, int] | None = None  # imagem: x, y, largura, altura
 
 
 def _num(x: float) -> str:
     return f"{x:.3f}".rstrip("0").rstrip(".") or "0"
 
 
-def _cadeia_camada(k: int, e: Entrada, fim: float) -> str:
-    c = e.camada
-    partes = [f"[{k}:v]format=rgba", f"setpts=PTS+{_num(c['inicio'])}/TB"]
-    segurar = (fim - c["inicio"]) - e.duracao_arquivo
-    if e.estatico and segurar > 0:
-        partes.append(f"tpad=stop_mode=clone:stop_duration={_num(segurar + 0.1)}")
-    if c.get("opacidade", 1) < 1:
-        partes.append(f"colorchannelmixer=aa={_num(c['opacidade'])}")
-    return ",".join(partes) + f"[c{k}]"
+def _mescla(c: dict) -> str:
+    return c.get("mescla", "normal")
 
 
 def validar_mesclas(lista: list[dict]) -> None:
     for c in lista:
-        if c.get("mescla", "normal") != "normal":
-            raise ValueError(f"Camada {c['id']}: o modo de mesclagem {c['mescla']!r} ainda não está disponível "
-                             "neste servidor; use mescla normal por enquanto.")
+        m = _mescla(c)
+        if m not in camadas.MESCLAS:
+            raise ValueError(f"Camada {c['id']}: o modo de mesclagem {m!r} não é suportado. "
+                             f"Use um destes: {', '.join(camadas.MESCLAS)}.")
+        if c["tipo"] == "logo" and m != "normal":
+            raise ValueError(f"Camada {c['id']}: a logo usa sempre mescla normal (regra da marca).")
 
 
-def filtro(entradas: list[Entrada], duracao_base: float, grao: int = 0) -> str:
-    """Filtergraph completo; a saída se chama [vout]. Entrada 0 é o vídeo base."""
+def args_entrada(e: Entrada) -> list[str]:
+    if e.tipo == "webm":
+        return ["-c:v", "libvpx-vp9", "-i", str(e.arquivo.resolve())]
+    if e.tipo == "imagem":
+        return camada_logo.args_entrada(e.arquivo.resolve(), e.camada)
+    return []
+
+
+# ------------------------------------------------------------------ camada com transparência
+
+
+def _cadeia_webm(k: int, e: Entrada, fim: float, do_zero: bool) -> str:
+    c = e.camada
+    partes = [f"[{k}:v]format=rgba"]
+    segurar = (fim - c["inicio"]) - e.duracao_arquivo
+    if e.estatico and segurar > 0:
+        # Antes de deslocar o tempo: no ffmpeg 7.1 (o da imagem), o tpad depois do setpts não segura o último
+        # quadro e a camada estática some depois da entrada (no ffmpeg 8 funcionava nas duas ordens).
+        partes.append(f"tpad=stop_mode=clone:stop_duration={_num(segurar + 0.1)}")
+    if do_zero:
+        partes += [f"fps={video.FPS}", f"tpad=start_duration={_num(c['inicio'])}:color=black@0"]
+    else:
+        partes.append(f"setpts=PTS+{_num(c['inicio'])}/TB")
+    if c.get("opacidade", 1) < 1 and not do_zero:
+        partes.append(f"colorchannelmixer=aa={_num(c['opacidade'])}")
+    return ",".join(partes) + f"[c{k}]"
+
+
+def _cadeia_imagem(k: int, e: Entrada, do_zero: bool) -> str:
+    x, y, w, h = e.geometria
+    cadeia = camada_logo.cadeia(k, e.camada, w, h)
+    if do_zero:
+        # Mesclagem: a imagem vira um quadro inteiro (transparente fora dela), a partir do segundo 0.
+        cadeia = cadeia.replace(f"setpts=PTS-STARTPTS+{e.camada['inicio']:.3f}/TB", "setpts=PTS-STARTPTS")
+        cadeia = cadeia.replace(f"[c{k}]", f",pad={video.LARGURA}:{video.ALTURA}:{x}:{y}:color=black@0,"
+                                           f"tpad=start_duration={_num(e.camada['inicio'])}:color=black@0[c{k}]")
+    return cadeia
+
+
+def _cadeia_texto(k: int, e: Entrada, fontes: str) -> str:
+    """Texto com mescla: cor e máscara desenhadas sobre preto, juntas numa camada com transparência.
+    Começa no 0 (os tempos do .ass são os do vídeo montado)."""
+    fim = _num(e.camada["fim"])
+    fonte = f"color=c=black:s={video.LARGURA}x{video.ALTURA}:r={video.FPS}:d={fim}"
+    # yuv444p, e não rgb24: no ffmpeg 8.0.1, o filtro ass sobre RGB desenha o branco em 235, e a máscara a 92%
+    # deixava o texto mesclado mais apagado que o normal. Em yuv444p o branco sai 255 (no 7.1 também).
+    return (f"{fonte},format=yuv444p,ass=filename={e.arquivo.name}:fontsdir={fontes},format=rgba[t{k}c];"
+            f"{fonte},format=yuv444p,ass=filename={e.mascara.name}:fontsdir={fontes},format=gray[t{k}m];"
+            f"[t{k}c][t{k}m]alphamerge,format=gbrap,unpremultiply=inplace=1,format=rgba[c{k}]")
+
+
+# ------------------------------------------------------------------ grafo
+
+
+def _passo_normal(atual: str, k: int, e: Entrada, fim: float, fontes: str, proximo: str) -> list[str]:
+    c = e.camada
+    janela = f"enable='between(t,{_num(c['inicio'])},{_num(fim)})'"
+    if e.tipo == "texto":
+        return [f"[{atual}]ass=filename={e.arquivo.name}:fontsdir={fontes}[{proximo}]"]
+    if e.tipo == "imagem":
+        x, y = camada_logo.posicao_overlay(c, *e.geometria)
+        return [_cadeia_imagem(k, e, False),
+                f"[{atual}][c{k}]overlay=x={x}:y={y}:{janela}:eof_action=pass:format=auto[{proximo}]"]
+    return [_cadeia_webm(k, e, fim, False),
+            f"[{atual}][c{k}]overlay={janela}:eof_action=pass:format=auto[{proximo}]"]
+
+
+def _passo_mescla(atual: str, k: int, e: Entrada, fim: float, fontes: str, proximo: str) -> list[str]:
+    c = e.camada
+    if e.tipo == "texto":
+        camada = _cadeia_texto(k, e, fontes)
+    elif e.tipo == "imagem":
+        camada = _cadeia_imagem(k, e, True)
+    else:
+        camada = _cadeia_webm(k, e, fim, True)
+    # Na imagem (fade e colorchannelmixer) e no texto (\1a e \3a do .ass da máscara), a opacidade já está na
+    # transparência: aplicar de novo daria opacidade ao quadrado. Só o WebM recebe a opacidade aqui.
+    op = c.get("opacidade", 1) if e.tipo == "webm" else 1
+    mascara = f"[a{k}]alphaextract" + (f",lut=c0=val*{_num(op)}" if op < 1 else "") + f"[m{k}]"
+    modo = camadas.MESCLAS[_mescla(c)]
+    janela = f"enable='between(t,{_num(c['inicio'])},{_num(fim)})'"
+    # gbrap, e não gbrp: no ffmpeg 8.0.1, yuv420p -> gbrp com 1080 de largura estraga as últimas 8 colunas
+    # (saem pretas); yuv420p -> gbrap sai certo. O blend também mistura o canal de transparência, mas ele
+    # é trocado pela máscara da camada logo depois (alphamerge). O overlay final mistura em RGB (format=auto):
+    # o quadro inteiro faz a volta YUV -> RGB -> YUV e pode mudar até 2 níveis (invisível); em yuv420 o vídeo
+    # ficaria intocado, mas a cor borraria na borda das letras (até 12 níveis), por causa do croma pela metade.
+    # No ffmpeg, dodge e burn usam a camada como primeira entrada (ao contrário dos outros modos) para bater
+    # com o color-dodge e o color-burn do CSS.
+    return [
+        camada,
+        f"[{atual}]split[b{k}a][b{k}b]",
+        f"[c{k}]split[k{k}][a{k}]",
+        mascara,
+        f"[b{k}a]format=gbrap[g{k}]",
+        f"[k{k}]format=gbrap[r{k}]",
+        (f"[r{k}][g{k}]" if modo in INVERTIDOS else f"[g{k}][r{k}]") + f"blend=all_mode={modo}:eof_action=pass[x{k}]",
+        f"[x{k}][m{k}]alphamerge[z{k}]",
+        f"[b{k}b][z{k}]overlay={janela}:eof_action=pass:format=auto[{proximo}]",
+    ]
+
+
+def filtro(entradas: list[Entrada], duracao_base: float, grao: int = 0, fontes: str = "fontes-camadas",
+           formato_final: str = "yuv420p", deslocar_base: float = 0.0) -> str:
+    """Filtergraph completo; a saída se chama [vout]. Entrada 0 é o vídeo base; as webm e as imagens
+    entram como 1, 2... na ordem da lista. deslocar_base põe o vídeo base no segundo dado (prévia de um
+    quadro: o base é um quadro só, cortado no instante)."""
     validar_mesclas([e.camada for e in entradas])
-    passos, atual = [], "0:v"
-    for k, e in enumerate(entradas, 1):
-        c = e.camada
-        fim = min(c["fim"], duracao_base)
-        passos.append(_cadeia_camada(k, e, fim))
-        proximo = f"b{k}"
-        passos.append(f"[{atual}][c{k}]overlay=enable='between(t,{_num(c['inicio'])},{_num(fim)})'"
-                      f":eof_action=pass:format=auto[{proximo}]")
+    passos, atual, k = [], "0:v", 0
+    if deslocar_base:
+        passos.append(f"[0:v]setpts=PTS-STARTPTS+{_num(deslocar_base)}/TB[b0]")
+        atual = "b0"
+    for i, e in enumerate(entradas, 1):
+        if e.tipo != "texto":
+            k += 1
+        indice = k if e.tipo != "texto" else 1000 + i  # texto não tem entrada; o índice só nomeia os rótulos
+        fim = min(e.camada["fim"], duracao_base)
+        proximo = f"b{i}"
+        passo = _passo_mescla if _mescla(e.camada) != "normal" else _passo_normal
+        passos += passo(atual, indice, e, fim, fontes, proximo)
         atual = proximo
     final = [f"noise=alls={grao}:allf=t"] if grao else []
-    passos.append(f"[{atual}]" + ",".join([*final, "format=yuv420p"]) + "[vout]")
+    if formato_final == "rgb24":
+        # Prévia: o mesmo yuv420p do vídeo composto e a conversão para RGB com a faixa explícita (o filtro ass
+        # entrega YUV sem faixa marcada, e o rgb24 direto o lia como faixa cheia: texto apagado na prévia).
+        final += ["format=yuv420p", "scale=in_range=tv:out_range=pc"]
+    passos.append(f"[{atual}]" + ",".join([*final, f"format={formato_final}"]) + "[vout]")
     return ";".join(passos)
+
+
+def _pasta_de_trabalho(entradas: list[Entrada], padrao: Path) -> Path:
+    textos = {e.arquivo.parent for e in entradas if e.tipo == "texto"}
+    if len(textos) > 1:
+        raise ValueError("Os .ass das camadas de texto precisam estar na mesma pasta.")
+    return textos.pop() if textos else padrao
 
 
 def compor(base: Path, saida: Path, entradas: list[Entrada], grao: int = 0) -> None:
     info = video.sondar(base)
-    args = ["-i", str(base)]
+    args = ["-i", str(base.resolve())]
     for e in entradas:
-        args += ["-c:v", "libvpx-vp9", "-i", str(e.arquivo)]
+        args += args_entrada(e)
     args += ["-filter_complex", filtro(entradas, info.duracao, grao), "-map", "[vout]"]
     if info.tem_audio:
         args += ["-map", "0:a", "-c:a", "copy"]
     # Mesmas opções de vídeo do exportar (H.264 high, preset medium, CRF 20, 30 fps).
     args += ["-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-             "-r", str(video.FPS), "-t", f"{info.duracao:.3f}", "-movflags", "+faststart", str(saida)]
-    video.rodar(args)
+             "-r", str(video.FPS), "-t", f"{info.duracao:.3f}", "-movflags", "+faststart", str(saida.resolve())]
+    video.rodar(args, cwd=_pasta_de_trabalho(entradas, saida.parent))
 
 
-# ------------------------------------------------------------------ cache dos renders
+def quadro(base: Path, saida: Path, entradas: list[Entrada], t: float) -> None:
+    """Um quadro (PNG 1080x1920) do vídeo composto no instante t, sem compor o vídeo inteiro."""
+    info = video.sondar(base)
+    t = max(0.0, min(t, info.duracao - 1 / video.FPS))
+    args = ["-ss", f"{t:.3f}", "-i", str(base.resolve())]
+    for e in entradas:
+        args += args_entrada(e)
+    args += ["-filter_complex", filtro(entradas, info.duracao, 0, formato_final="rgb24", deslocar_base=t),
+             "-map", "[vout]", "-frames:v", "1", "-update", "1", str(saida.resolve())]
+    video.rodar(args, cwd=_pasta_de_trabalho(entradas, saida.parent))
+
+
+# ------------------------------------------------------------------ cache dos renders (motor HTML)
 
 
 def nome_render(camada: dict, hash_: str) -> str:

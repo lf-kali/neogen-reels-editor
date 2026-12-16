@@ -24,7 +24,8 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import __version__, auth, cortes, legenda, pastas, pipeline, textos
+from . import (__version__, area, auth, camada_html, camada_logo, camada_texto, camadas, cortes,
+               ferramentas_camadas, legenda, pastas, pipeline, textos)
 from .config import CLIMAS, Config, carregar
 from .fases import efeitos
 from .trabalhos import Gerente
@@ -67,9 +68,14 @@ Editor de Reels da NeoGen. Fluxo:
 3. aplicar_efeitos (zoom de ênfase e B-roll de broll/; sem prévia, segue direto).
 4. tratar_audio (sem prévia, segue direto).
 5. Camadas (opcionais): elementos por cima do vídeo, guardados em _editor/camadas.json sem
-   queimar nada. listar_camadas mostra o que há; remover_camada tira uma. Mexer em camada não
-   invalida nenhuma etapa: depois rode compor, que junta as camadas sobre o vídeo e grava
-   previa-camadas-vN.mp4 (grao de 0 a 15 põe grão de filme). Mostre a prévia e espere o ok.
+   queimar nada: camada_texto, camada_logo e camada_html (cena em SVG). Cada uma devolve o id;
+   para editar, mande o id e só o que muda. Posição pela grade (encaixada na área segura) ou
+   {x, y} em px, respeitado à risca. z decide quem fica por cima (o maior); a legenda fica acima
+   de tudo. previa=True (sempre, na camada_html) devolve previa_quadro, o PNG do quadro com todas
+   as camadas daquele instante, para conferir o encaixe antes de compor. listar_camadas mostra o
+   que há; remover_camada tira uma. Mexer em camada não invalida nenhuma etapa: depois rode
+   compor, que junta as camadas sobre o vídeo e grava previa-camadas-vN.mp4 (grao de 0 a 15 põe
+   grão de filme). Mostre a prévia e espere o ok.
 6. legendar, com gancho, cta e logo (opcionais) -> fazer_capa -> mostre a prévia da legenda e a
    capa juntas, numa parada só, e espere o ok. A legenda fica sempre por cima das camadas.
 7. exportar (grava 01.mp4 na pasta do Reels; a capa.png fica).
@@ -128,6 +134,29 @@ class GanchoIn(BaseModel):
 class CtaIn(BaseModel):
     texto: str = Field(description="Texto do CTA (só texto, sem cara de botão)")
     inicio: float | None = Field(None, ge=0, description="Segundo em que entra; padrão: os últimos 3 s")
+
+
+class PontoIn(BaseModel):
+    x: float = Field(description="px a partir da esquerda (canto de cima à esquerda da camada)")
+    y: float = Field(description="px a partir do topo")
+
+
+Grade = Literal[area.GRADE]
+Mescla = Literal[tuple(camadas.MESCLAS)]
+Cor = Literal[tuple(camada_texto.CORES)]
+Inicio = Annotated[float, Field(ge=0)]
+Opacidade = Annotated[float, Field(ge=0, le=1)]
+Z = Annotated[int, Field(ge=0, le=100)]
+
+
+def _parcial(**valores) -> dict:
+    """Só os campos informados (None = não mexer, na edição; padrão, na camada nova)."""
+    saida = {}
+    for k, v in valores.items():
+        if v is None:
+            continue
+        saida[k] = v.model_dump() if isinstance(v, BaseModel) else v
+    return saida
 
 
 class RegistrarListaDeFerramentas(Middleware):
@@ -321,6 +350,132 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         etapa: rode compor para atualizar a prévia."""
         return await iniciar_e_esperar(
             "remover_camada", pasta_id, lambda pasta, prog: pipeline.remover_camada(pasta, id), esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def camada_texto(
+        pasta_id: str,
+        texto: Annotated[str, Field(max_length=camada_texto.MAX_TEXTO)] | None = None,
+        inicio: Inicio | None = None,
+        fim: Inicio | None = None,
+        id: str | None = None,
+        tamanho: Literal[tuple(camada_texto.TAMANHOS)] | Annotated[
+            float, Field(ge=camada_texto.TAMANHO_PX[0], le=camada_texto.TAMANHO_PX[1])] | None = None,
+        peso: Literal[400, 600, 800] | None = None,
+        fonte: Literal["inter", "space-grotesk"] | None = None,
+        posicao: Grade | PontoIn | None = None,
+        alinhamento: Literal["esquerda", "centro", "direita"] | None = None,
+        largura_max: Annotated[int, Field(ge=100, le=1080)] | None = None,
+        cor: Cor | None = None,
+        contorno: Literal["nenhum", "grafite"] | None = None,
+        fundo: Literal["nenhum", "caixa", "faixa"] | None = None,
+        cor_fundo: Cor | None = None,
+        entrada: Literal["corte", "sobe", "carimbo", "fade"] | None = None,
+        saida: Literal["corte", "fade"] | None = None,
+        destaque: str | None = None,
+        mescla: Mescla | None = None,
+        opacidade: Opacidade | None = None,
+        z: Z | None = None,
+        previa: bool = False,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Cria (sem id) ou edita (com id) uma camada de texto por cima do vídeo, desenhada no compor.
+        Na edição, mande só o que muda; o resto fica como estava. Camada nova pede texto, inicio e fim
+        (segundos do vídeo montado, os de falas_montadas).
+        texto: até 120 caracteres; \\n quebra a linha (e quebra sozinho em largura_max).
+        tamanho: pequeno 48, medio 72, grande 110 (padrão), gigante 170, ou px (16 a 400). Por nome, a
+        fonte diminui sozinha (até 48) para caber na área segura e avisa em ajustes; em px, é respeitado.
+        peso 400/600/800 (padrão 800); fonte inter (padrão) ou space-grotesk (só 700).
+        posicao: grade (topo-esq, topo, topo-dir, meio-esq, meio, meio-dir, base-esq, base, base-dir;
+        padrão meio), encaixada na área segura (65 px nos lados, 269 no topo, base até y=1360); ou
+        {x, y} em px, o canto de cima à esquerda da camada, respeitado à risca (só avisa se passar da área).
+        alinhamento das linhas: segue a grade. largura_max: px da linha (padrão: a área segura).
+        cor (branco padrão, grafite, papel, primary, sol); texto inteiro em sol só com fundo.
+        destaque: uma palavra do texto em amarelo-sol, sem precisar de fundo ("" tira o destaque).
+        contorno grafite (padrão) ou nenhum. fundo: nenhum (padrão), caixa (cantos de 12 px, padding
+        24) ou faixa (de borda a borda); cor_fundo (padrão grafite).
+        entrada: sobe (padrão), carimbo, fade ou corte; saida: corte (padrão) ou fade.
+        mescla (padrão normal; multiply, screen, overlay...), opacidade 0 a 1, z (padrão 30, maior fica por cima).
+        previa=True devolve previa_quadro: PNG do quadro do meio com todas as camadas, sobre o vídeo base.
+        Não invalida nenhuma etapa: depois rode compor."""
+        parcial = _parcial(texto=texto, tamanho=tamanho, peso=peso, fonte=fonte, posicao=posicao,
+                           alinhamento=alinhamento, largura_max=largura_max, cor=cor, contorno=contorno, fundo=fundo,
+                           cor_fundo=cor_fundo, entrada=entrada, saida=saida, destaque=destaque)
+        if destaque == "":
+            parcial["destaque"] = None
+        return await iniciar_e_esperar(
+            "camada_texto", pasta_id,
+            lambda pasta, prog: ferramentas_camadas.criar_texto(cfg, pasta, prog, parcial, id, inicio, fim, z,
+                                                                mescla, opacidade, previa),
+            esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def camada_logo(
+        pasta_id: str,
+        inicio: Inicio | None = None,
+        fim: Inicio | None = None,
+        id: str | None = None,
+        montagem: Literal["horizontal", "empilhada", "simbolo"] | None = None,
+        variante: Literal["auto", "colorida", "branca", "branca-grafite"] | None = None,
+        largura: Annotated[int, Field(ge=16, le=1080)] | None = None,
+        posicao: Grade | PontoIn | None = None,
+        entrada: Literal["corte", "sobe", "carimbo", "fade"] | None = None,
+        saida: Literal["corte", "fade"] | None = None,
+        opacidade: Opacidade | None = None,
+        z: Z | None = None,
+        previa: bool = False,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Cria (sem id) ou edita (com id) a logo oficial da NeoGen por cima do vídeo, desenhada no compor.
+        Na edição, mande só o que muda. Camada nova pede inicio e fim.
+        montagem: horizontal (padrão), empilhada ou simbolo. variante: auto (padrão: o compor mede a
+        claridade do vídeo onde a logo fica e usa a colorida no claro e a branca no escuro), colorida,
+        branca ou branca-grafite (para fundo azul-marca). Nunca é recolorida nem filtrada.
+        largura em px (padrão 320); altura mínima do design system: horizontal 24, empilhada 48,
+        símbolo 24 px. posicao: grade (padrão base) encaixada na área segura, ou {x, y} em px
+        (canto de cima à esquerda), respeitado à risca. Avisa se encostar num texto no mesmo intervalo.
+        entrada fade (padrão), sobe, carimbo ou corte; saida corte (padrão) ou fade. Mescla sempre normal.
+        z padrão 40. previa=True devolve previa_quadro (PNG do quadro do meio com todas as camadas)."""
+        parcial = _parcial(montagem=montagem, variante=variante, largura=largura, posicao=posicao,
+                           entrada=entrada, saida=saida)
+        return await iniciar_e_esperar(
+            "camada_logo", pasta_id,
+            lambda pasta, prog: ferramentas_camadas.criar_logo(cfg, pasta, prog, parcial, id, inicio, fim, z,
+                                                               opacidade, previa),
+            esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def camada_html(
+        pasta_id: str,
+        cena: str | None = None,
+        inicio: Inicio | None = None,
+        id: str | None = None,
+        fps: Literal[12, 30] | None = None,
+        modo: Literal["sobreposicao", "tela_cheia"] | None = None,
+        estatico_a_partir: Annotated[float, Field(ge=0)] | None = None,
+        cor_fundo: Literal[camada_html.CORES_FUNDO] | None = None,
+        mescla: Mescla | None = None,
+        opacidade: Opacidade | None = None,
+        z: Z | None = None,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Cria (sem id) ou edita (com id) uma cena livre em SVG por cima do vídeo (fundo de texto,
+        selo, fita, moldura, textura, cenas de motion). cena é um corpo JS que define
+        const CENA = {dur: segundos, fn: t => '<svg ...>'}: fn devolve o conteúdo SVG do quadro (palco
+        1080x1920), com t em segundos dentro da camada, e depende só de t (nada de setTimeout, CSS
+        animation ou Math.random sem semente). Sem rede. O kit está disponível: cores em K (grafite,
+        primary, marca, rabisco, cimento, papel, branco, sol), pr, carimbo, sobe, traco, titulo, fita,
+        pilula, selo, adesivo, apoio, fundo e logo; fontes Inter (400, 600, 800) e Space Grotesk 700.
+        inicio é o segundo do vídeo montado; o fim é inicio + dur. fps 30 (padrão) ou 12 (visual
+        feito à mão). estatico_a_partir (s dentro da cena): dali em diante nada muda e só a entrada é
+        renderizada. modo tela_cheia põe um fundo sólido (cor_fundo, padrão grafite) atrás da cena.
+        mescla, opacidade, z (padrão 10, por baixo de textos e logos). Renderiza na hora e devolve
+        previa_quadro: PNG do quadro do meio com todas as camadas sobre o vídeo base."""
+        parcial = _parcial(cena=cena, fps=fps, modo=modo, estatico_a_partir=estatico_a_partir, cor_fundo=cor_fundo)
+        return await iniciar_e_esperar(
+            "camada_html", pasta_id,
+            lambda pasta, prog: ferramentas_camadas.criar_html(cfg, pasta, prog, parcial, id, inicio, z, mescla,
+                                                               opacidade),
+            esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
     async def compor(
