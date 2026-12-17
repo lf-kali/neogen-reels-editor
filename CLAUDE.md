@@ -65,7 +65,7 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e, n
 - Fase 4 (edição em camadas), em 4 PRs, cada um com versão e deploy depois do ok do Kali:
   - PR A (16/12/2026, versão 0.4.0, revisão `editor-reels-00017-xvc`, PR #10, branch `feat/fase4-camadas`): `camadas.json`, motor HTML, `compor`, teto de memória do Chromium e aviso de compor desatualizado. No ar e na `main`.
   - PR B (16/12/2026, versão 0.4.1, revisão `editor-reels-00018-sxs`, PR #11, branch `feat/fase4-pr-b`): `camada_texto` e `camada_logo` pelo ffmpeg, modos de mesclagem, `camada_html` e prévia composta. Decisões e diferenças do pedido em `docs/fase4-decisoes.md`. No ar e na `main`.
-  - Versão 0.4.1.1 (16/12/2026, branch `fix/restaurar-padroes`): `restaurar` em `camada_texto`, `camada_logo` e `camada_html`, porque um campo editado não tinha como voltar ao padrão. Pedido do Kali antes do PR C.
+  - Versão 0.4.1.1 (16/12/2026, revisão `editor-reels-00019-6nw`, PR #12, branch `fix/restaurar-padroes`): `restaurar` em `camada_texto`, `camada_logo` e `camada_html`, porque um campo editado não tinha como voltar ao padrão. Pedido do Kali antes do PR C. No ar e na `main`.
   - PR C (0.4.2): `grafico_animado` e `tratar_audio` com `modo_trilha="constante"`.
   - PR D (0.4.3): `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela para camadas.
 
