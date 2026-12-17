@@ -186,6 +186,19 @@ def _tempos(atual: dict | None, inicio: float | None, fim: float | None) -> tupl
     return ini, fi
 
 
+def _restaurar(tipo: str, restaurar, padroes: dict, params: dict, **comuns) -> frozenset:
+    """Confere restaurar contra os campos que vieram com valor (params e os comuns informados)."""
+    informados = set(params) | {k for k, v in comuns.items() if v is not None}
+    return camadas.conferir_restaurar(tipo, restaurar, padroes, informados)
+
+
+def _restaurados(pedidos: frozenset, camada: dict) -> dict:
+    """Valor com que cada campo restaurado ficou (para a resposta)."""
+    if not pedidos:
+        return {}
+    return {"restaurados": {k: camada["params"][k] if k in camada["params"] else camada[k] for k in sorted(pedidos)}}
+
+
 def _resposta(camada: dict, editou: bool, avisos: list[str], extra: dict) -> dict:
     return {
         "id": camada["id"], "editada" if editou else "criada": True, "camada": camadas.resumo(camada),
@@ -198,29 +211,33 @@ def _resposta(camada: dict, editou: bool, avisos: list[str], extra: dict) -> dic
 
 def criar_texto(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | None = None,
                   inicio: float | None = None, fim: float | None = None, z: int | None = None,
-                  mescla: str | None = None, opacidade: float | None = None, previa: bool = False) -> dict:
+                  mescla: str | None = None, opacidade: float | None = None, previa: bool = False,
+                  restaurar=()) -> dict:
+    pedidos = _restaurar("texto", restaurar, camada_texto.PADROES, params, z=z, mescla=mescla, opacidade=opacidade)
     doc = camadas.ler(pasta)
     atual = _atual(doc, cid, "texto")
-    p = camada_texto.normalizar(params, atual["params"] if atual else None)
+    p = camada_texto.normalizar(params, atual["params"] if atual else None, pedidos)
     ini, fi = _tempos(atual, inicio, fim)
-    camada = camadas.montar(doc, "texto", ini, fi, p, cid, z, mescla, opacidade)
+    camada = camadas.montar(doc, "texto", ini, fi, p, cid, z, mescla, opacidade, pedidos)
     lay = camada_texto.medir(p, cfg.pasta_fontes)
     camada = {**camada, "caixa": list(lay.caixa), "ajustes": list(lay.ajustes)}
     avisos = camada_texto.avisos(camada["id"], p, lay)
     doc = camadas.salvar(doc, camada)
     camadas.gravar(pasta, doc)
-    resposta = _resposta(camada, atual is not None, avisos, camada_texto.resumo_layout(lay))
+    resposta = _resposta(camada, atual is not None, avisos,
+                         {**camada_texto.resumo_layout(lay), **_restaurados(pedidos, camada)})
     return _com_previa(cfg, pasta, doc, camada, progresso, resposta) if previa else resposta
 
 
 def criar_logo(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | None = None,
                  inicio: float | None = None, fim: float | None = None, z: int | None = None,
-                 opacidade: float | None = None, previa: bool = False) -> dict:
+                 opacidade: float | None = None, previa: bool = False, restaurar=()) -> dict:
+    pedidos = _restaurar("logo", restaurar, camada_logo.PADROES, params, z=z, opacidade=opacidade)
     doc = camadas.ler(pasta)
     atual = _atual(doc, cid, "logo")
-    p = camada_logo.normalizar(params, cfg.pasta_marca, atual["params"] if atual else None)
+    p = camada_logo.normalizar(params, cfg.pasta_marca, atual["params"] if atual else None, pedidos)
     ini, fi = _tempos(atual, inicio, fim)
-    camada = camadas.montar(doc, "logo", ini, fi, p, cid, z, "normal", opacidade)
+    camada = camadas.montar(doc, "logo", ini, fi, p, cid, z, "normal", opacidade, pedidos)
     x, y, w, h = camada_logo.geometria(p, cfg.pasta_marca)
     camada = {**camada, "caixa": [x, y, x + w, y + h]}
     outras = [c for c in doc["camadas"] if c["id"] != camada["id"]]
@@ -228,17 +245,19 @@ def criar_logo(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | No
     doc = camadas.salvar(doc, camada)
     camadas.gravar(pasta, doc)
     extra = {"caixa": camada["caixa"], "arquivo": camada_logo.nome_arquivo(p["montagem"], p["variante"])
-             if p["variante"] != "auto" else "escolhido no compor (variante auto)"}
+             if p["variante"] != "auto" else "escolhido no compor (variante auto)",
+             **_restaurados(pedidos, camada)}
     resposta = _resposta(camada, atual is not None, avisos, extra)
     return _com_previa(cfg, pasta, doc, camada, progresso, resposta) if previa else resposta
 
 
 def criar_html(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | None = None,
                  inicio: float | None = None, z: int | None = None, mescla: str | None = None,
-                 opacidade: float | None = None) -> dict:
+                 opacidade: float | None = None, restaurar=()) -> dict:
+    pedidos = _restaurar("html", restaurar, camada_html.PADROES, params, z=z, mescla=mescla, opacidade=opacidade)
     doc = camadas.ler(pasta)
     atual = _atual(doc, cid, "html")
-    p = camada_html.normalizar(params, atual["params"] if atual else None)
+    p = camada_html.normalizar(params, atual["params"] if atual else None, pedidos)
     ini = inicio if inicio is not None else (atual or {}).get("inicio")
     if ini is None:
         raise ValueError("Camada nova precisa de inicio (segundo no vídeo montado); o fim é inicio + CENA.dur.")
@@ -251,10 +270,11 @@ def criar_html(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | No
         except motor_html.ErroCamada as e:
             raise ValueError(f"Camada {rascunho['id']}: {e}") from e
     render = renderizada["render"]
-    camada = camadas.montar(doc, "html", ini, ini + render["duracao"], p, cid, z, mescla, opacidade)
+    camada = camadas.montar(doc, "html", ini, ini + render["duracao"], p, cid, z, mescla, opacidade, pedidos)
     camada = {**camada, "render": render}
     doc = camadas.salvar(doc, camada)
     gravar_camadas(pasta, doc, [antigo] if antigo else [])
     extra = {"duracao": render["duracao"], "fim": camada["fim"], "fps": render["fps"],
-             **({"estatico_a_partir": render["estatico_a_partir"]} if render["estatico_a_partir"] is not None else {})}
+             **({"estatico_a_partir": render["estatico_a_partir"]} if render["estatico_a_partir"] is not None else {}),
+             **_restaurados(pedidos, camada)}
     return _com_previa(cfg, pasta, doc, camada, progresso, _resposta(camada, atual is not None, [], extra))

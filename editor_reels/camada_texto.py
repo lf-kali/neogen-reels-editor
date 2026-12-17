@@ -150,12 +150,18 @@ def validar(p: dict) -> None:
             raise ValueError(f"A palavra de destaque {p['destaque']!r} não está no texto.")
 
 
-def normalizar(parcial: dict, atual: dict | None = None) -> dict:
-    """Parâmetros completos: os informados por cima dos atuais (edição) ou dos padrões (camada nova)."""
+def _sem(atual: dict | None, restaurar) -> dict:
+    """Os parâmetros atuais menos os que voltam ao padrão."""
+    return {k: v for k, v in (atual or {}).items() if k not in restaurar}
+
+
+def normalizar(parcial: dict, atual: dict | None = None, restaurar=()) -> dict:
+    """Parâmetros completos: os informados por cima dos atuais (edição) ou dos padrões (camada nova).
+    Os campos em restaurar ignoram o valor atual e voltam ao padrão."""
     desconhecidos = set(parcial) - set(CAMPOS)
     if desconhecidos:
         raise ValueError(f"Parâmetro(s) que a camada de texto não conhece: {', '.join(sorted(desconhecidos))}.")
-    base = {**PADROES, **(atual or {})}
+    base = {**PADROES, **_sem(atual, restaurar)}
     p = {**{k: base.get(k) for k in CAMPOS}, **parcial}
     if p.get("texto") is None:
         raise ValueError("A camada de texto precisa de texto.")

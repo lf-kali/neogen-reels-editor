@@ -85,11 +85,16 @@ def validar(p: dict, pasta_marca: Path) -> None:
                          f"design system): use largura de {-(-minimo * w // h)} px ou mais.")
 
 
-def normalizar(parcial: dict, pasta_marca: Path, atual: dict | None = None) -> dict:
+def _sem(atual: dict | None, restaurar) -> dict:
+    """Os parâmetros atuais menos os que voltam ao padrão."""
+    return {k: v for k, v in (atual or {}).items() if k not in restaurar}
+
+
+def normalizar(parcial: dict, pasta_marca: Path, atual: dict | None = None, restaurar=()) -> dict:
     desconhecidos = set(parcial) - set(CAMPOS)
     if desconhecidos:
         raise ValueError(f"Parâmetro(s) que a camada de logo não conhece: {', '.join(sorted(desconhecidos))}.")
-    p = {**PADROES, **(atual or {}), **parcial}
+    p = {**PADROES, **_sem(atual, restaurar), **parcial}
     p = {k: p[k] for k in CAMPOS}
     validar(p, pasta_marca)
     return p

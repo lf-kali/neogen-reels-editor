@@ -37,11 +37,16 @@ def validar(p: dict) -> None:
         raise ValueError("estatico_a_partir é um segundo dentro da camada (0 ou mais).")
 
 
-def normalizar(parcial: dict, atual: dict | None = None) -> dict:
+def _sem(atual: dict | None, restaurar) -> dict:
+    """Os parâmetros atuais menos os que voltam ao padrão."""
+    return {k: v for k, v in (atual or {}).items() if k not in restaurar}
+
+
+def normalizar(parcial: dict, atual: dict | None = None, restaurar=()) -> dict:
     desconhecidos = set(parcial) - set(CAMPOS)
     if desconhecidos:
         raise ValueError(f"Parâmetro(s) que a camada html não conhece: {', '.join(sorted(desconhecidos))}.")
-    p = {**PADROES, **(atual or {}), **parcial}
+    p = {**PADROES, **_sem(atual, restaurar), **parcial}
     p = {k: p.get(k) for k in CAMPOS}
     validar(p)
     return p
