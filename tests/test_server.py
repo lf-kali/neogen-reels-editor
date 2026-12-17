@@ -21,7 +21,7 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.4.1"  # 0.4.1: camada_texto, camada_logo, camada_html
+            assert c.server_info.version == __version__ == "0.4.1.1"  # 0.4.1.1: restaurar nas camadas
             nomes = sorted(t.name for t in await c.list_tools())
             assert nomes == ["aplicar_cor", "aplicar_efeitos", "camada_html", "camada_logo", "camada_texto",
                              "compor", "cortar", "exportar", "fazer_capa", "legendar", "listar_camadas",
@@ -33,7 +33,16 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             res = await c.call_tool("remover_camada", {"pasta_id": dir_pasta.name, "id": "c9",
                                                        "esperar_segundos": 30}, raise_on_error=False)
             assert _dados(res)["estado"] == "erro" and "c9" in _dados(res)["erro"]
-            legendar = next(t for t in await c.list_tools() if t.name == "legendar")
+            ferramentas = {t.name: t for t in await c.list_tools()}
+            restaura = {n: set(ferramentas[n].input_schema["properties"]["restaurar"]["anyOf"][0]["items"]["enum"])
+                        for n in ("camada_texto", "camada_logo", "camada_html")}
+            assert {"largura_max", "alinhamento", "z", "mescla", "opacidade"} <= restaura["camada_texto"]
+            assert "texto" not in restaura["camada_texto"] and "cena" not in restaura["camada_html"]
+            assert "mescla" not in restaura["camada_logo"] and "estatico_a_partir" in restaura["camada_html"]
+            res = await c.call_tool("camada_texto", {"pasta_id": dir_pasta.name, "restaurar": ["texto"]},
+                                    raise_on_error=False)
+            assert res.is_error  # fora do enum: o próprio schema recusa
+            legendar = ferramentas["legendar"]
             opcoes = legendar.input_schema["properties"]["estilo"]["anyOf"][0]["enum"]
             assert tuple(opcoes) == estilos_legenda.NOMES  # o app vê as opções no schema
             assert "neogen" in legendar.description and "impacto" in legendar.description

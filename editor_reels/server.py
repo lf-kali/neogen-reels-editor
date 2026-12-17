@@ -147,6 +147,10 @@ Cor = Literal[tuple(camada_texto.CORES)]
 Inicio = Annotated[float, Field(ge=0)]
 Opacidade = Annotated[float, Field(ge=0, le=1)]
 Z = Annotated[int, Field(ge=0, le=100)]
+# Campos que cada camada deixa voltar ao padrão (restaurar).
+RestauraTexto = Literal[(*camada_texto.PADROES, *camadas.COMUNS_RESTAURAVEIS["texto"])]
+RestauraLogo = Literal[(*camada_logo.PADROES, *camadas.COMUNS_RESTAURAVEIS["logo"])]
+RestauraHtml = Literal[(*camada_html.PADROES, *camadas.COMUNS_RESTAURAVEIS["html"])]
 
 
 def _parcial(**valores) -> dict:
@@ -375,6 +379,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         mescla: Mescla | None = None,
         opacidade: Opacidade | None = None,
         z: Z | None = None,
+        restaurar: list[RestauraTexto] | None = None,
         previa: bool = False,
         esperar_segundos: float = 50,
     ) -> dict:
@@ -395,8 +400,9 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         24) ou faixa (de borda a borda); cor_fundo (padrão grafite).
         entrada: sobe (padrão), carimbo, fade ou corte; saida: corte (padrão) ou fade.
         mescla (padrão normal; multiply, screen, overlay...), opacidade 0 a 1, z (padrão 30, maior fica por cima).
-        previa=True devolve previa_quadro: PNG do quadro do meio com todas as camadas, sobre o vídeo base.
-        Não invalida nenhuma etapa: depois rode compor."""
+        restaurar: campos que voltam ao padrão na edição (ex.: ["largura_max", "alinhamento"]); não
+        mande o mesmo campo com valor. previa=True devolve previa_quadro: PNG do quadro do meio com
+        todas as camadas, sobre o vídeo base. Não invalida nenhuma etapa: depois rode compor."""
         parcial = _parcial(texto=texto, tamanho=tamanho, peso=peso, fonte=fonte, posicao=posicao,
                            alinhamento=alinhamento, largura_max=largura_max, cor=cor, contorno=contorno, fundo=fundo,
                            cor_fundo=cor_fundo, entrada=entrada, saida=saida, destaque=destaque)
@@ -405,7 +411,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         return await iniciar_e_esperar(
             "camada_texto", pasta_id,
             lambda pasta, prog: ferramentas_camadas.criar_texto(cfg, pasta, prog, parcial, id, inicio, fim, z,
-                                                                mescla, opacidade, previa),
+                                                                mescla, opacidade, previa, restaurar),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
@@ -422,6 +428,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         saida: Literal["corte", "fade"] | None = None,
         opacidade: Opacidade | None = None,
         z: Z | None = None,
+        restaurar: list[RestauraLogo] | None = None,
         previa: bool = False,
         esperar_segundos: float = 50,
     ) -> dict:
@@ -434,13 +441,14 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         símbolo 24 px. posicao: grade (padrão base) encaixada na área segura, ou {x, y} em px
         (canto de cima à esquerda), respeitado à risca. Avisa se encostar num texto no mesmo intervalo.
         entrada fade (padrão), sobe, carimbo ou corte; saida corte (padrão) ou fade. Mescla sempre normal.
-        z padrão 40. previa=True devolve previa_quadro (PNG do quadro do meio com todas as camadas)."""
+        z padrão 40. restaurar: campos que voltam ao padrão na edição (ex.: ["posicao", "largura"]).
+        previa=True devolve previa_quadro (PNG do quadro do meio com todas as camadas)."""
         parcial = _parcial(montagem=montagem, variante=variante, largura=largura, posicao=posicao,
                            entrada=entrada, saida=saida)
         return await iniciar_e_esperar(
             "camada_logo", pasta_id,
             lambda pasta, prog: ferramentas_camadas.criar_logo(cfg, pasta, prog, parcial, id, inicio, fim, z,
-                                                               opacidade, previa),
+                                                               opacidade, previa, restaurar),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
@@ -456,6 +464,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         mescla: Mescla | None = None,
         opacidade: Opacidade | None = None,
         z: Z | None = None,
+        restaurar: list[RestauraHtml] | None = None,
         esperar_segundos: float = 50,
     ) -> dict:
         """Cria (sem id) ou edita (com id) uma cena livre em SVG por cima do vídeo (fundo de texto,
@@ -468,13 +477,14 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         inicio é o segundo do vídeo montado; o fim é inicio + dur. fps 30 (padrão) ou 12 (visual
         feito à mão). estatico_a_partir (s dentro da cena): dali em diante nada muda e só a entrada é
         renderizada. modo tela_cheia põe um fundo sólido (cor_fundo, padrão grafite) atrás da cena.
-        mescla, opacidade, z (padrão 10, por baixo de textos e logos). Renderiza na hora e devolve
+        mescla, opacidade, z (padrão 10, por baixo de textos e logos). restaurar: campos que voltam ao
+        padrão na edição (ex.: ["estatico_a_partir"]). Renderiza na hora e devolve
         previa_quadro: PNG do quadro do meio com todas as camadas sobre o vídeo base."""
         parcial = _parcial(cena=cena, fps=fps, modo=modo, estatico_a_partir=estatico_a_partir, cor_fundo=cor_fundo)
         return await iniciar_e_esperar(
             "camada_html", pasta_id,
             lambda pasta, prog: ferramentas_camadas.criar_html(cfg, pasta, prog, parcial, id, inicio, z, mescla,
-                                                               opacidade),
+                                                               opacidade, restaurar),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})

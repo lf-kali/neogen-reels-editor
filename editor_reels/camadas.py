@@ -27,6 +27,9 @@ VERSAO = 1
 TIPOS = ("texto", "logo", "midia", "html", "grafico")
 # z padrão de cada tipo: o maior fica por cima. A legenda fica acima de tudo (é queimada depois).
 Z_PADRAO = {"html": 10, "midia": 15, "grafico": 20, "texto": 30, "logo": 40}
+# Campos comuns que cada ferramenta deixa voltar ao padrão com restaurar (a logo é sempre mescla normal).
+COMUNS_RESTAURAVEIS = {"texto": ("z", "mescla", "opacidade"), "logo": ("z", "opacidade"),
+                       "html": ("z", "mescla", "opacidade")}
 # Nomes do CSS (mix-blend-mode) -> all_mode do filtro blend do ffmpeg.
 MESCLAS = {
     "normal": None, "multiply": "multiply", "screen": "screen", "overlay": "overlay",
@@ -81,10 +84,27 @@ def validar(camada: dict) -> None:
         raise ValueError("A opacidade vai de 0 a 1.")
 
 
+def conferir_restaurar(tipo: str, restaurar, padroes: dict, informados) -> frozenset:
+    """Campos que voltam ao padrão na edição: só os que têm padrão (os params do tipo e os comuns que a
+    ferramenta aceita) e nunca um campo que veio com valor na mesma chamada."""
+    pedidos = frozenset(restaurar or ())
+    validos = set(padroes) | set(COMUNS_RESTAURAVEIS[tipo])
+    desconhecidos = pedidos - validos
+    if desconhecidos:
+        raise ValueError(f"Não dá para restaurar {', '.join(sorted(desconhecidos))} na camada {tipo}: "
+                         f"só campos com padrão ({', '.join(sorted(validos))}).")
+    conflito = pedidos & set(informados)
+    if conflito:
+        raise ValueError(f"{', '.join(sorted(conflito))} veio com valor e em restaurar na mesma chamada: "
+                         "escolha um dos dois.")
+    return pedidos
+
+
 def montar(doc: dict, tipo: str, inicio: float, fim: float, params: dict, cid: str | None = None,
-           z: int | None = None, mescla: str | None = None, opacidade: float | None = None) -> dict:
+           z: int | None = None, mescla: str | None = None, opacidade: float | None = None,
+           restaurar=()) -> dict:
     """Camada nova (sem id) ou edição de uma que existe (com id). Ainda sem render. Na edição, z, mescla
-    e opacidade não informados ficam como estavam."""
+    e opacidade não informados ficam como estavam, menos os que estão em restaurar (voltam ao padrão)."""
     if tipo not in TIPOS:
         raise ValueError(f"Tipo de camada {tipo!r} não existe. Use um destes: {', '.join(TIPOS)}.")
     if cid is not None:
@@ -93,9 +113,12 @@ def montar(doc: dict, tipo: str, inicio: float, fim: float, params: dict, cid: s
             raise ValueError(f"Não existe camada {cid!r}. Camadas: {', '.join(c['id'] for c in doc['camadas']) or 'nenhuma'}.")
         if atual["tipo"] != tipo:
             raise ValueError(f"A camada {cid} é do tipo {atual['tipo']}, não {tipo}. Remova e crie de novo.")
-        z = atual["z"] if z is None else z
-        mescla = atual.get("mescla", "normal") if mescla is None else mescla
-        opacidade = atual.get("opacidade", 1.0) if opacidade is None else opacidade
+        if z is None and "z" not in restaurar:
+            z = atual["z"]
+        if mescla is None and "mescla" not in restaurar:
+            mescla = atual.get("mescla", "normal")
+        if opacidade is None and "opacidade" not in restaurar:
+            opacidade = atual.get("opacidade", 1.0)
     camada = {
         "id": cid or novo_id(doc), "tipo": tipo, "inicio": round(float(inicio), 3), "fim": round(float(fim), 3),
         "z": Z_PADRAO[tipo] if z is None else int(z), "mescla": mescla or "normal",
