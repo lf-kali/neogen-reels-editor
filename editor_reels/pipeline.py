@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import camadas, cortes, exportar, fases, ferramentas_camadas, legenda, textos, transcricao, video
 from .apoio import ARQ_ESTADO
+from .apoio import ao_mesmo_tempo as _ao_mesmo_tempo
 from .apoio import apagar_previas as _apagar_previas
 from .apoio import estado as _estado
 from .apoio import gravar_previa as _gravar_previa
@@ -371,27 +372,31 @@ def compor(cfg: Config, pasta: Pasta, progresso: Progresso, grao: int = 0) -> di
     origem_etapa = fases.ultima(estado, ate="compor")
     if origem_etapa is None:
         raise ValueError("Rode cortar antes de compor.")
-    doc = camadas.ler(pasta)
-    if not doc["camadas"] and not grao:
-        raise ValueError("Não há camadas nesta pasta. Crie uma camada (ou use grao) antes de compor.")
-    compositor.validar_mesclas(doc["camadas"])  # antes de renderizar qualquer coisa
+    arquivo_base = estado["etapas"][origem_etapa]["arquivo"]
     with _temp(cfg) as tmp:
         progresso(f"baixando o vídeo da etapa {origem_etapa}")
         origem = tmp / "origem.mp4"
-        if not pasta.baixar_nome(estado["etapas"][origem_etapa]["arquivo"], origem, sub=SUB_EDITOR):
+        # O vídeo base desce enquanto o camadas.json é lido e conferido (cada um com o seu cliente do Drive).
+        with _ao_mesmo_tempo(pasta, lambda p: p.baixar_nome(arquivo_base, origem, sub=SUB_EDITOR)) as baixando:
+            lido = camadas.ler(pasta)
+            if not lido["camadas"] and not grao:
+                raise ValueError("Não há camadas nesta pasta. Crie uma camada (ou use grao) antes de compor.")
+            compositor.validar_mesclas(lido["camadas"])  # antes de renderizar qualquer coisa
+        if not baixando.result():
             raise ValueError(f"Não achei o vídeo da etapa {origem_etapa} em _editor/. Rode a etapa de novo.")
         doc, entradas, avisos, antigos, ajustes = ferramentas_camadas.entradas_do_compor(
-            cfg, pasta, doc, origem, video.sondar(origem).duracao, tmp, progresso)
-        ferramentas_camadas.gravar_camadas(pasta, doc, antigos)  # o cache vale mesmo se a composição falhar depois
-        progresso(f"compondo {len(entradas)} camada(s)" + (f" com grão {grao}" if grao else ""))
-        saida = tmp / "compor.mp4"
-        compositor.compor(origem, saida, entradas, grao)
-        progresso("gerando a prévia")
-        previa = tmp / f"{PREVIA_CAMADAS}.mp4"
-        video.gerar_previa(saida, previa)
+            cfg, pasta, lido, origem, video.sondar(origem).duracao, tmp, progresso)
+        progresso(f"compondo {len(entradas)} camada(s)" + (f" com grão {grao}" if grao else "") + " e a prévia")
+        saida, previa = tmp / "compor.mp4", tmp / f"{PREVIA_CAMADAS}.mp4"
+        if doc != lido or antigos:
+            # O cache vale mesmo se a composição falhar depois: o camadas.json sobe enquanto o ffmpeg roda.
+            with _ao_mesmo_tempo(pasta, lambda p: ferramentas_camadas.gravar_camadas(p, doc, antigos)):
+                compositor.compor(origem, saida, entradas, grao, previa)
+        else:
+            compositor.compor(origem, saida, entradas, grao, previa)
         progresso("salvando no Drive")
-        pasta.gravar(saida, "compor.mp4", "video/mp4", sub=SUB_EDITOR)
-        link = _gravar_previa(pasta, previa, PREVIA_CAMADAS)
+        with _ao_mesmo_tempo(pasta, lambda p: p.gravar(saida, "compor.mp4", "video/mp4", sub=SUB_EDITOR)):
+            link = _gravar_previa(pasta, previa, PREVIA_CAMADAS)
     aplicadas = [e.camada["id"] for e in entradas]
     extra = _registrar(pasta, estado, "compor", {
         "arquivo": "compor.mp4", "origem": origem_etapa, "camadas": aplicadas, "grao": grao,

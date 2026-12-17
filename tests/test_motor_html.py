@@ -221,7 +221,11 @@ def test_transparencia_e_camada_estatica_sobre_cor_solida(tmp_path):
     assert np.abs(antes - q_base).max() <= 1 and np.abs(depois - q_base).max() <= 1  # fora do intervalo
     caixa = np.s_[900:1000, 400:680, :]
     assert meio[caixa].mean() > 200 and fim[caixa].mean() > 200  # a caixa branca segue até o fim
-    assert np.abs(meio[700:1300] - fim[700:1300]).max() <= 2  # parada no último quadro renderizado
+    # Parada no último quadro renderizado. O compor usa veryfast (intermediário): o ruído da codificação nas
+    # bordas do texto chega a 4 níveis em ~0,2% dos pixels, com média de ~0,01; uma camada que mexesse
+    # mudaria a média em dezenas de níveis.
+    parada = np.abs(meio[700:1300] - fim[700:1300])
+    assert parada.max() <= 6 and parada.mean() < 0.05
 
 
 # ------------------------------------------------------------------ fluxo do compor

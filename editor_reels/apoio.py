@@ -6,8 +6,11 @@ from __future__ import annotations
 import re
 import shutil
 import tempfile
-from contextlib import contextmanager
+import threading
+from concurrent.futures import Future
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import Callable
 
 from .config import Config
 from .pastas import Pasta
@@ -23,6 +26,39 @@ def temp(cfg: Config):
         yield d
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def em_paralelo(pasta: Pasta, funcao: Callable[[Pasta], object]) -> Future:
+    """Começa funcao(pasta) noutra thread, com a cópia paralela da pasta (um cliente do Drive só dela), e
+    devolve o futuro. Sem cópia paralela, roda aqui mesmo, antes de devolver."""
+    futuro: Future = Future()
+    outra = pasta.paralela()
+
+    def rodar(alvo: Pasta) -> None:
+        try:
+            futuro.set_result(funcao(alvo))
+        except BaseException as e:  # noqa: BLE001 (o erro sobe no result() de quem esperar)
+            futuro.set_exception(e)
+
+    if outra is None:
+        rodar(pasta)
+    else:
+        threading.Thread(target=rodar, args=(outra,), daemon=True, name="drive-paralelo").start()
+    return futuro
+
+
+@contextmanager
+def ao_mesmo_tempo(pasta: Pasta, funcao: Callable[[Pasta], object]):
+    """Roda funcao(pasta) noutra thread enquanto o bloco roda e espera por ela no fim. Se o bloco falhar,
+    espera do mesmo jeito (a pasta temporária não some debaixo da thread) e sobe o erro do bloco."""
+    futuro = em_paralelo(pasta, funcao)
+    try:
+        yield futuro
+    except BaseException:
+        with suppress(BaseException):
+            futuro.result()
+        raise
+    futuro.result()
 
 
 def estado(pasta: Pasta) -> dict:
