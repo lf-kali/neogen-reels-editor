@@ -204,17 +204,29 @@ def _pasta_de_trabalho(entradas: list[Entrada], padrao: Path) -> Path:
     return textos.pop() if textos else padrao
 
 
-def compor(base: Path, saida: Path, entradas: list[Entrada], grao: int = 0) -> None:
+def compor(base: Path, saida: Path, entradas: list[Entrada], grao: int = 0, previa: Path | None = None) -> None:
+    """Grava o vídeo composto em saida e, com previa, a prévia 720x1280 na mesma passada (sem decodificar
+    e codificar o vídeo de novo)."""
     info = video.sondar(base)
     args = ["-i", str(base.resolve())]
     for e in entradas:
         args += args_entrada(e)
-    args += ["-filter_complex", filtro(entradas, info.duracao, grao), "-map", "[vout]"]
+    grafo = filtro(entradas, info.duracao, grao)
+    if previa is not None:
+        grafo += ";[vout]split=2[vcomp][vprev];[vprev]scale=720:1280[vmini]"
+    duracao = ["-t", f"{info.duracao:.3f}"]
+    # Intermediário, como cortar, cor e efeitos (veryfast, CRF 18): a legenda e o exportar codificam de novo.
+    # O preset medium do exportar aqui custava ~2,7x o tempo da passada (diagnóstico de 17/12/2026).
+    args += ["-filter_complex", grafo, "-map", "[vcomp]" if previa is not None else "[vout]"]
     if info.tem_audio:
         args += ["-map", "0:a", "-c:a", "copy"]
-    # Mesmas opções de vídeo do exportar (H.264 high, preset medium, CRF 20, 30 fps).
-    args += ["-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-             "-r", str(video.FPS), "-t", f"{info.duracao:.3f}", "-movflags", "+faststart", str(saida.resolve())]
+    args += ["-c:v", "libx264", "-profile:v", "high", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+             "-r", str(video.FPS), *duracao, "-movflags", "+faststart", str(saida.resolve())]
+    if previa is not None:
+        # As mesmas opções do video.gerar_previa.
+        args += ["-map", "[vmini]", *(["-map", "0:a", "-c:a", "aac", "-b:a", "96k"] if info.tem_audio else []),
+                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                 "-r", str(video.FPS), *duracao, "-movflags", "+faststart", str(previa.resolve())]
     video.rodar(args, cwd=_pasta_de_trabalho(entradas, saida.parent))
 
 

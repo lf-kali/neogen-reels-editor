@@ -50,6 +50,7 @@ class Pasta(Protocol):
     def ler_json(self, nome: str, sub: str | None = SUB_EDITOR) -> dict | None: ...
     def gravar_json(self, nome: str, dados: dict, sub: str | None = SUB_EDITOR) -> None: ...
     def apagar(self, nome: str, sub: str | None = None) -> bool: ...
+    def paralela(self) -> "Pasta | None": ...
 
 
 def videos_brutos(pasta: Pasta) -> list[Arquivo]:
@@ -123,6 +124,9 @@ class PastaLocal:
             return True
         return False
 
+    def paralela(self):
+        return self  # arquivos no disco: duas threads mexendo em arquivos diferentes não se atrapalham
+
 
 # ---------------------------------------------------------------- Drive
 
@@ -132,16 +136,33 @@ class PastaDrive:
 
     CAMPOS = "id, name, md5Checksum, modifiedTime, webViewLink, mimeType"
 
-    def __init__(self, servico, pasta_id: str):
-        self.svc = servico
+    def __init__(self, servico, pasta_id: str, fabrica=None, subs: dict[str, str] | None = None,
+                 checar: bool = True):
+        self._svc = servico
+        self._fabrica = fabrica  # cria um cliente novo do Drive (para paralela)
         self.pasta_id = pasta_id
-        self._subs: dict[str, str] = {}
+        self._subs: dict[str, str] = dict(subs or {})
+        if not checar:
+            return
         try:
             meta = self.svc.files().get(fileId=pasta_id, fields="id, mimeType, trashed", supportsAllDrives=True).execute()
         except Exception as e:  # noqa: BLE001
             raise ErroPasta(f"Não consegui abrir a pasta {pasta_id} no Drive: {e}") from e
         if meta.get("mimeType") != PASTA_MIME or meta.get("trashed"):
             raise ErroPasta("O id informado não é uma pasta ativa do Drive.")
+
+    @property
+    def svc(self):
+        if self._svc is None:  # o cliente da cópia paralela nasce na thread que vai usá-lo
+            self._svc = self._fabrica()
+        return self._svc
+
+    def paralela(self):
+        """A mesma pasta com um cliente do Drive só dela, para usar noutra thread: o cliente da API
+        (httplib2) não pode ser usado por duas threads ao mesmo tempo. None sem fábrica de clientes."""
+        if self._fabrica is None:
+            return None
+        return PastaDrive(None, self.pasta_id, self._fabrica, self._subs, checar=False)
 
     def _filhos(self, pai: str, q_extra: str = "") -> list[dict]:
         q = f"'{pai}' in parents and trashed = false" + (f" and {q_extra}" if q_extra else "")
@@ -312,4 +333,4 @@ def abrir(cfg, pasta_id: str, servico=None) -> Pasta:
         raise ErroPasta("Informe o id da pasta do Reels.")
     if cfg.drive_modo == "local":
         return PastaLocal(cfg.pasta_local_raiz, pasta_id)
-    return PastaDrive(servico or servico_drive(cfg), pasta_id)
+    return PastaDrive(servico or servico_drive(cfg), pasta_id, fabrica=lambda: servico_drive(cfg))
