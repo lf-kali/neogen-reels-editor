@@ -24,10 +24,10 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import (__version__, area, auth, camada_html, camada_logo, camada_texto, camadas, cortes,
+from . import (__version__, area, auth, camada_html, camada_logo, camada_texto, camadas, cortes, grafico,
                ferramentas_camadas, legenda, pastas, pipeline, textos)
 from .config import CLIMAS, Config, carregar
-from .fases import efeitos
+from .fases import audio, efeitos
 from .trabalhos import Gerente
 from .transcricao import Transcritor
 
@@ -40,7 +40,12 @@ DESCRICAO_TRATAR_AUDIO = (
     "sozinha quando alguém fala. Climas:\n"
     + "".join(f"- {nome}: {uso}\n" for nome, uso in CLIMAS.items())
     + "Se a subpasta do clima não existir ou estiver vazia, segue só com a voz e avisa no resultado.\n"
-    "volume_trilha_db é o volume da trilha (padrão -18 dB).\n"
+    "volume_trilha_db é o volume da trilha (padrão -18 dB), só no modo_trilha abaixar.\n"
+    "modo_trilha='constante' (padrão dos vídeos de motion): a trilha não abaixa na fala; a dinâmica\n"
+    "dela é achatada e ela fica no meio entre o pico e o mínimo do trecho usado, com a voz em\n"
+    "voz_lufs (padrão -15, cerca de 10 dB acima). Nesse modo volume_trilha_db é ignorado;\n"
+    "inicio_trilha (s) escolhe de onde a música começa. O resultado traz trilha_alvo_lufs,\n"
+    "saida_integrado_lufs e saida_pico_dbfs.\n"
     "so_voz=True faz o exportar gravar também 01-so-voz.mp4, sem trilha. Sem prévia.\n"
     "Se a voz estiver abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o\n"
     "volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado vem\n"
@@ -68,14 +73,16 @@ Editor de Reels da NeoGen. Fluxo:
 3. aplicar_efeitos (zoom de ênfase e B-roll de broll/; sem prévia, segue direto).
 4. tratar_audio (sem prévia, segue direto).
 5. Camadas (opcionais): elementos por cima do vídeo, guardados em _editor/camadas.json sem
-   queimar nada: camada_texto, camada_logo e camada_html (cena em SVG). Cada uma devolve o id;
+   queimar nada: camada_texto, camada_logo, camada_html (cena em SVG) e grafico_animado (número,
+   barras ou lista). Cada uma devolve o id;
    para editar, mande o id e só o que muda. Posição pela grade (encaixada na área segura) ou
    {x, y} em px, respeitado à risca. z decide quem fica por cima (o maior); a legenda fica acima
    de tudo. previa=True (sempre, na camada_html) devolve previa_quadro, o PNG do quadro com todas
    as camadas daquele instante, para conferir o encaixe antes de compor. listar_camadas mostra o
    que há; remover_camada tira uma. Mexer em camada não invalida nenhuma etapa: depois rode
    compor, que junta as camadas sobre o vídeo e grava previa-camadas-vN.mp4 (grao de 0 a 15 põe
-   grão de filme). Mostre a prévia e espere o ok.
+   grão de filme). Mostre a prévia e espere o ok. No grafico_animado, os dados (números, preços,
+   prazos, rótulos) vêm SEMPRE do Kali: nunca complete nem invente; se faltar, pergunte.
 6. legendar, com gancho, cta e logo (opcionais) -> fazer_capa -> mostre a prévia da legenda e a
    capa juntas, numa parada só, e espere o ok. A legenda fica sempre por cima das camadas.
 7. exportar (grava 01.mp4 na pasta do Reels; a capa.png fica).
@@ -141,6 +148,34 @@ class PontoIn(BaseModel):
     y: float = Field(description="px a partir do topo")
 
 
+class NumeroDados(BaseModel):
+    model_config = {"extra": "forbid"}
+    valor: float = Field(description="O número (vem do Kali; nunca inventar)")
+    prefixo: str | None = Field(None, max_length=8, description='Antes do número, ex.: "R$ "')
+    sufixo: str | None = Field(None, max_length=16, description='Depois do número, ex.: " dias" ou "%"')
+    casas_decimais: int = Field(0, ge=0, le=grafico.MAX_CASAS)
+    legenda: str | None = Field(None, max_length=60, description='Embaixo do número, ex.: "de garantia"')
+
+
+class BarraItem(BaseModel):
+    model_config = {"extra": "forbid"}
+    rotulo: str = Field(min_length=1, max_length=grafico.MAX_ROTULO)
+    valor: float = Field(ge=0, description="Valor da barra (vem do Kali; a escala começa em zero)")
+
+
+class BarrasDados(BaseModel):
+    model_config = {"extra": "forbid"}
+    itens: list[BarraItem] = Field(min_length=grafico.BARRAS_ITENS[0], max_length=grafico.BARRAS_ITENS[1])
+    unidade: str | None = Field(None, max_length=8, description='"R$" vai antes do valor, "%" colado depois, o resto depois')
+    destacar: str | None = Field(None, description="Rótulo de um dos itens, que sai em amarelo-sol")
+
+
+class ListaDados(BaseModel):
+    model_config = {"extra": "forbid"}
+    itens: list[Annotated[str, Field(min_length=1, max_length=grafico.MAX_ITEM)]] = Field(
+        min_length=grafico.LISTA_ITENS[0], max_length=grafico.LISTA_ITENS[1])
+
+
 Grade = Literal[area.GRADE]
 Mescla = Literal[tuple(camadas.MESCLAS)]
 Cor = Literal[tuple(camada_texto.CORES)]
@@ -151,6 +186,7 @@ Z = Annotated[int, Field(ge=0, le=100)]
 RestauraTexto = Literal[(*camada_texto.PADROES, *camadas.COMUNS_RESTAURAVEIS["texto"])]
 RestauraLogo = Literal[(*camada_logo.PADROES, *camadas.COMUNS_RESTAURAVEIS["logo"])]
 RestauraHtml = Literal[(*camada_html.PADROES, *camadas.COMUNS_RESTAURAVEIS["html"])]
+RestauraGrafico = Literal[(*grafico.PADROES, *camadas.COMUNS_RESTAURAVEIS["grafico"])]
 
 
 def _parcial(**valores) -> dict:
@@ -328,13 +364,16 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         musica: str | None = None,
         volume_trilha_db: Annotated[float, Field(ge=-40, le=0)] = -18,
         so_voz: bool = False,
+        modo_trilha: Literal[audio.MODOS_TRILHA] = "abaixar",
+        voz_lufs: Annotated[float, Field(ge=-24, le=-10)] = audio.VOZ_LUFS,
+        inicio_trilha: Annotated[float, Field(ge=0)] = 0,
         esperar_segundos: float = 50,
     ) -> dict:
         trilhas = abrir_trilhas if cfg.trilhas_pasta_id else None
         return await iniciar_e_esperar(
             "tratar_audio", pasta_id,
             lambda pasta, prog: pipeline.tratar_audio(cfg, pasta, prog, trilhas, clima, musica, volume_trilha_db,
-                                                      so_voz),
+                                                      so_voz, modo_trilha, voz_lufs, inicio_trilha),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True})
@@ -485,6 +524,51 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
             "camada_html", pasta_id,
             lambda pasta, prog: ferramentas_camadas.criar_html(cfg, pasta, prog, parcial, id, inicio, z, mescla,
                                                                opacidade, restaurar),
+            esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def grafico_animado(
+        pasta_id: str,
+        tipo: Literal[grafico.TIPOS] | None = None,
+        dados: NumeroDados | BarrasDados | ListaDados | None = None,
+        inicio: Inicio | None = None,
+        duracao: Annotated[float, Field(ge=grafico.DURACAO[0], le=grafico.DURACAO[1])] | None = None,
+        modo: Literal[grafico.MODOS] | None = None,
+        posicao: Literal[grafico.POSICOES] | None = None,
+        fundo: Literal[tuple(grafico.FUNDOS)] | None = None,
+        titulo: Annotated[str, Field(max_length=grafico.MAX_TITULO)] | None = None,
+        id: str | None = None,
+        z: Z | None = None,
+        restaurar: list[RestauraGrafico] | None = None,
+        previa: bool = True,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Cria (sem id) ou edita (com id) um gráfico animado por cima do vídeo: numero, barras ou lista.
+        OS DADOS VÊM SEMPRE DO KALI: nunca complete nem invente número, preço, prazo ou rótulo; se
+        faltar, pergunte. Gráfico novo pede tipo, dados e inicio (segundo do vídeo montado); o fim é
+        inicio + duracao (2 a 6 s, padrão 3).
+        dados por tipo:
+        - numero: {valor, prefixo?, sufixo?, casas_decimais? (0 a 2), legenda?}, ex.: {valor: 90,
+          sufixo: " dias", legenda: "de garantia"}. Conta de 0 até o valor, em formato brasileiro.
+        - barras: {itens: 2 a 4 de {rotulo (até 24), valor (0 ou mais)}, unidade?, destacar?}: barras
+          horizontais crescendo em sequência, escala a partir de zero; destacar (um dos rótulos) sai
+          em amarelo-sol, as outras em cimento; o valor vai na ponta, com a unidade.
+        - lista: {itens: 2 a 5 textos de até 28 caracteres}, entrando um a um com marcador azul.
+        modo sobreposicao (padrão): painel na cor de fundo (grafite ou primary), 80% de opacidade,
+        posicao topo (começa em y=260, padrão) ou centro; tela_cheia: cobre o quadro inteiro na cor
+        de fundo durante o gráfico (o vídeo e o áudio seguem por baixo). titulo: até 40 caracteres,
+        em cima. O gráfico ocupa no máximo 40% da altura e o número herói no mínimo 170 px: se não
+        couber (ex.: 4 barras com título em duas linhas, ou "R$ 1.250,50"), o erro diz o que encurtar.
+        Na edição, dados troca o conjunto inteiro; trocar o tipo pede dados novos.
+        restaurar: campos que voltam ao padrão (ex.: ["titulo"]). z padrão 20. Renderiza na hora;
+        previa=True (padrão) devolve previa_quadro. Não invalida nenhuma etapa: depois rode compor."""
+        parcial = _parcial(tipo=tipo, duracao=duracao, modo=modo, posicao=posicao, fundo=fundo, titulo=titulo)
+        if dados is not None:
+            parcial["dados"] = dados.model_dump(exclude_none=True)
+        return await iniciar_e_esperar(
+            "grafico_animado", pasta_id,
+            lambda pasta, prog: ferramentas_camadas.criar_grafico(cfg, pasta, prog, parcial, id, inicio, z, previa,
+                                                                  restaurar),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})

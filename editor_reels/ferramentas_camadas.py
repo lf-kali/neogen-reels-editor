@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import apoio, camada_html, camada_logo, camada_texto, camadas, fases, motor_html, video
+from . import apoio, camada_html, camada_logo, camada_texto, camadas, fases, grafico, motor_html, video
 from .config import Config
 from .fases import compor as compositor
 from .pastas import SUB_EDITOR, Pasta
@@ -278,3 +278,34 @@ def criar_html(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | No
              **({"estatico_a_partir": render["estatico_a_partir"]} if render["estatico_a_partir"] is not None else {}),
              **_restaurados(pedidos, camada)}
     return _com_previa(cfg, pasta, doc, camada, progresso, _resposta(camada, atual is not None, [], extra))
+
+
+def criar_grafico(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | None = None,
+                  inicio: float | None = None, z: int | None = None, previa: bool = True, restaurar=()) -> dict:
+    """grafico_animado: número, barras ou lista. Desenha (medido em Python), renderiza na hora e grava a camada."""
+    pedidos = _restaurar("grafico", restaurar, grafico.PADROES, params, z=z)
+    doc = camadas.ler(pasta)
+    atual = _atual(doc, cid, "grafico")
+    p = grafico.normalizar(params, atual["params"] if atual else None, pedidos)
+    ini = inicio if inicio is not None else (atual or {}).get("inicio")
+    if ini is None:
+        raise ValueError("Gráfico novo precisa de inicio (segundo no vídeo montado); o fim é inicio + duracao.")
+    avisos = (["posicao só vale no modo sobreposicao: no tela_cheia o gráfico fica no centro."]
+              if p["modo"] == "tela_cheia" and "posicao" in params else [])
+    desenho = grafico.desenhar(p, cfg.pasta_fontes)
+    rascunho = {"id": cid or camadas.novo_id(doc), "tipo": "grafico", "params": p, "desenho": desenho,
+                **({"render": atual["render"]} if atual and atual.get("render") else {})}
+    with apoio.temp(cfg) as tmp:
+        base_html = motor_html.pagina_base(cfg.pasta_fontes, cfg.pasta_marca)
+        try:
+            renderizada, _, antigo = compositor.garantir_render(pasta, base_html, rascunho, tmp, progresso)
+        except motor_html.ErroCamada as e:
+            raise ValueError(f"Camada {rascunho['id']}: {e}") from e
+    render = renderizada["render"]
+    camada = camadas.montar(doc, "grafico", ini, ini + float(p["duracao"]), p, cid, z, "normal", None, pedidos)
+    camada = {**camada, "desenho": desenho, "render": render}
+    doc = camadas.salvar(doc, camada)
+    gravar_camadas(pasta, doc, [antigo] if antigo else [])
+    extra = {"fim": camada["fim"], "painel": desenho["painel"], **_restaurados(pedidos, camada)}
+    resposta = _resposta(camada, atual is not None, avisos, extra)
+    return _com_previa(cfg, pasta, doc, camada, progresso, resposta) if previa else resposta

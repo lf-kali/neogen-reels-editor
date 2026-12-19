@@ -127,13 +127,12 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 
 ### 5.3 Ainda vai ser feito
 
-- **Antes do PR C (pedido do Kali, 16/12/2026):** fazer os campos editados (`largura_max`, `alinhamento`, `estatico_a_partir` e os outros) poderem voltar ao padrão.
-- **Medida de desempenho** na pasta `2026-12-13-reels-teste`.
-- **PR C:** `grafico_animado` e `tratar_audio` com `modo_trilha="constante"`, portando o `mixar.py` da skill `motion-neogen`.
+- **PR C (0.4.2), em revisão:** `grafico_animado` e `tratar_audio` com `modo_trilha="constante"`. Ver a seção 5.4.
 - **PR D:** `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela, com o período de transição em que os parâmetros antigos ainda funcionam e avisam.
 - **Metas que faltam medir:**
   - **Desempenho no Cloud Run:** `compor` de um Reels de 30 s com 4 camadas em menos de 60 s. A meta de texto de 3 s em menos de 5 s muda de sentido, porque o texto não passa mais pelo Chromium: vira o custo do texto dentro do `compor`. Precisa da `camada_texto` (PR B) e de uma pasta de teste no Drive.
-  - **Áudio constante:** ±0,3 LUFS da referência (PR C).
+  - **Áudio constante:** ±0,3 LUFS da referência. Medido no PC no PR C: -14,7 LUFS contra -14,6 do `mixar.py` (dentro da margem).
+  - **Compor depois do PR #13:** ~49 s no serviço (antes ~75 s), medido pelo Kali em 17/12/2026.
 - **Pendências do PR A, registradas no CLAUDE.md:**
   - **Vigia de memória:**
     - ele acha o Chromium pelo nome do processo, o que precisa ser conferido a cada atualização do Playwright;
@@ -143,6 +142,17 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
   - **Prazo do `compor`:** não conta a abertura da página.
   - **Licenças das fontes:** faltam os textos de licença (OFL) da Inter 400 e da Space Grotesk.
 
+### 5.4 PR C (0.4.2)
+
+- **`grafico_animado`** (`grafico.py`, `criar_grafico` em `ferramentas_camadas.py`): segue o pedido `graficos-animados-claude-code.md`, com dois acréscimos aprovados no plano: `restaurar` (duracao, modo, posicao, fundo, titulo, z) e, na edição, `dados` trocando o conjunto inteiro (trocar o `tipo` pede `dados` novos). O desenho é medido em Python e guardado na camada (`desenho`); o motor só anima. Os textos dos dados entram escapados no SVG.
+- **`tratar_audio` com `modo_trilha="constante"`** (`fases/audio.py`): porte do `mixar.py`, com três adaptações aprovadas: a voz passa pela limpeza (`highpass` + `afftdn`) antes do ganho, a trilha repete quando é mais curta que o vídeo, e o `so_voz` continua em -14 LUFS. A trilha é lida com `-stream_loop`, então a repetição recomeça do início da música, não de `inicio_trilha`.
+- **Onde diverge do pedido, por escolha minha (para o Kali confirmar):**
+  - posição da unidade nas barras (`R$ 320`, `45%`, `30 min`);
+  - casas decimais das barras: 0 quando todos os valores são inteiros, senão 2;
+  - o número herói não desce de 170 px: um número que não cabe (ex.: `R$ 1.250,50`, `1.000.000`) dá erro, em vez de encolher;
+  - na `tela_cheia` o fundo entra seco (só o conteúdo faz a entrada de 0,4 s).
+- **Render medido no PC (2 núcleos):** ~8 s para um gráfico de 3 s (64 quadros até o estático; ~80 ms por quadro, dos quais ~45 ms são o print do Chromium). Um gráfico de 6 s leva ~11 s no PC. Recortar o print ao painel economizou só ~10 ms por quadro no teste.
+
 ## 6. Decisões pendentes do Kali
 
-Nenhuma no momento: o plano do PR B foi aprovado e as decisões estão na seção 4.
+As do PR C, na seção 5.4: posição da unidade, casas decimais das barras, mínimo de 170 px do número, entrada seca do fundo na tela cheia, cor `#D2D1CD` (o pedido) em vez do `K.cimento` (`#F5F3EF`) nas barras sem destaque, e o ajuste para o render do gráfico, que no Cloud Run deve passar dos 15 s da meta.

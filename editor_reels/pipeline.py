@@ -302,7 +302,12 @@ def _baixar_trilha(abrir_trilhas: Callable[[], Pasta] | None, clima: str, musica
 
 def tratar_audio(cfg: Config, pasta: Pasta, progresso: Progresso, abrir_trilhas: Callable[[], Pasta] | None = None,
                  clima: str | None = None, musica: str | None = None, volume_trilha_db: float = -18.0,
-                 so_voz: bool = False) -> dict:
+                 so_voz: bool = False, modo_trilha: str = "abaixar", voz_lufs: float = audio.VOZ_LUFS,
+                 inicio_trilha: float = 0.0) -> dict:
+    if modo_trilha not in audio.MODOS_TRILHA:
+        raise ValueError(f"modo_trilha {modo_trilha!r} não existe. Use um destes: {', '.join(audio.MODOS_TRILHA)}.")
+    if inicio_trilha < 0:
+        raise ValueError("inicio_trilha não pode ser negativo.")
     if clima and clima not in CLIMAS:
         raise ValueError(f"Clima {clima!r} não existe. Use um destes: {', '.join(CLIMAS)}.")
     estado = _estado(pasta)
@@ -324,7 +329,8 @@ def tratar_audio(cfg: Config, pasta: Pasta, progresso: Progresso, abrir_trilhas:
             avisos += [aviso] if aviso else []
         progresso("limpando a voz, nivelando o volume" + (" e mixando a trilha" if trilha else ""))
         saida = tmp / "audio.mp4"
-        info = {**audio.tratar(origem, saida, tmp, trilha, volume_trilha_db), "trilha": nome_trilha}
+        info = {**audio.tratar(origem, saida, tmp, trilha, volume_trilha_db, modo_trilha, voz_lufs, inicio_trilha),
+                "trilha": nome_trilha}
         progresso("salvando no Drive")
         pasta.gravar(saida, "audio.mp4", "video/mp4", sub=SUB_EDITOR)
         if so_voz:
@@ -333,6 +339,7 @@ def tratar_audio(cfg: Config, pasta: Pasta, progresso: Progresso, abrir_trilhas:
             pasta.gravar(voz, "voz.m4a", "audio/mp4", sub=SUB_EDITOR)
     extra = _registrar(pasta, estado, "audio", {
         "arquivo": "audio.mp4", "clima": clima if trilha else None, "trilha": info["trilha"],
+        "modo_trilha": info["modo_trilha"],
         "so_voz": so_voz, "voz": "voz.m4a" if so_voz else None, "em": time.time()})
     avisos += extra.pop("avisos", [])
     return {
