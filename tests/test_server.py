@@ -21,11 +21,12 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.4.1.1"  # 0.4.1.1: restaurar nas camadas
+            assert c.server_info.version == __version__ == "0.4.2"  # 0.4.2: grafico_animado e trilha constante
             nomes = sorted(t.name for t in await c.list_tools())
             assert nomes == ["aplicar_cor", "aplicar_efeitos", "camada_html", "camada_logo", "camada_texto",
-                             "compor", "cortar", "exportar", "fazer_capa", "legendar", "listar_camadas",
-                             "remover_camada", "status", "transcrever", "tratar_audio"]
+                             "compor", "cortar", "exportar", "fazer_capa", "grafico_animado", "legendar",
+                             "listar_camadas", "remover_camada", "status", "transcrever", "tratar_audio"]
+            assert "vêm SEMPRE do Kali" in mcp.instructions
             assert "fazer_capa" in mcp.instructions and "uma parada só" in mcp.instructions
             assert "compor" in mcp.instructions and "camadas_para_revisar" in mcp.instructions
             r = _dados(await c.call_tool("listar_camadas", {"pasta_id": dir_pasta.name}))
@@ -211,5 +212,5 @@ def test_tools_list_vai_para_o_log(ambiente, caplog):
 
     with caplog.at_level(logging.INFO, logger="editor_reels"):
         asyncio.run(listar())
-    assert any("tools/list: 15 ferramentas" in r.getMessage() and "aplicar_cor" in r.getMessage()
+    assert any("tools/list: 16 ferramentas" in r.getMessage() and "aplicar_cor" in r.getMessage()
                for r in caplog.records)

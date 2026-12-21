@@ -29,7 +29,9 @@ TIPOS = ("texto", "logo", "midia", "html", "grafico")
 Z_PADRAO = {"html": 10, "midia": 15, "grafico": 20, "texto": 30, "logo": 40}
 # Campos comuns que cada ferramenta deixa voltar ao padrão com restaurar (a logo é sempre mescla normal).
 COMUNS_RESTAURAVEIS = {"texto": ("z", "mescla", "opacidade"), "logo": ("z", "opacidade"),
-                       "html": ("z", "mescla", "opacidade")}
+                       "html": ("z", "mescla", "opacidade"), "grafico": ("z",)}
+# Resumo de uma linha dos params, para os tipos que não têm um campo de texto óbvio (o módulo do tipo registra).
+RESUMOS: dict = {}
 # Nomes do CSS (mix-blend-mode) -> all_mode do filtro blend do ffmpeg.
 MESCLAS = {
     "normal": None, "multiply": "multiply", "screen": "screen", "overlay": "overlay",
@@ -163,7 +165,9 @@ def _texto_curto(params: dict) -> str:
 
 def resumo(camada: dict) -> str:
     """Uma linha por camada, para o listar_camadas."""
-    extra = _texto_curto(camada.get("params", {}))
+    gerar = RESUMOS.get(camada["tipo"])
+    extra = gerar(camada["params"]) if gerar else _texto_curto(camada.get("params", {}))
+    extra = extra if len(extra) <= 40 else extra[:39] + "…"
     partes = [f"{camada['id']} {camada['tipo']}", f"{camada['inicio']:.2f}–{camada['fim']:.2f} s",
               f"z {camada['z']}"]
     if camada.get("mescla", "normal") != "normal":
