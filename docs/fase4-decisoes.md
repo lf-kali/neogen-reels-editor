@@ -144,15 +144,16 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 
 ### 5.4 PR C (0.4.2)
 
-- **`grafico_animado`** (`grafico.py`, `criar_grafico` em `ferramentas_camadas.py`): segue o pedido `graficos-animados-claude-code.md`, com dois acréscimos aprovados no plano: `restaurar` (duracao, modo, posicao, fundo, titulo, z) e, na edição, `dados` trocando o conjunto inteiro (trocar o `tipo` pede `dados` novos). O desenho é medido em Python e guardado na camada (`desenho`); o motor só anima. Os textos dos dados entram escapados no SVG.
+- **`grafico_animado`** (`grafico.py`, `criar_grafico` em `ferramentas_camadas.py`): segue o pedido `graficos-animados-claude-code.md`, com dois acréscimos aprovados no plano: `restaurar` (duracao, modo, posicao, fundo, titulo, transicao_fundo, z) e, na edição, `dados` trocando o conjunto inteiro (trocar o `tipo` pede `dados` novos). O desenho é medido em Python e guardado na camada (`desenho`); o motor só anima. Os textos dos dados entram escapados no SVG.
 - **`tratar_audio` com `modo_trilha="constante"`** (`fases/audio.py`): porte do `mixar.py`, com três adaptações aprovadas: a voz passa pela limpeza (`highpass` + `afftdn`) antes do ganho, a trilha repete quando é mais curta que o vídeo, e o `so_voz` continua em -14 LUFS. A trilha é lida com `-stream_loop`, então a repetição recomeça do início da música, não de `inicio_trilha`.
-- **Onde diverge do pedido, por escolha minha (para o Kali confirmar):**
-  - posição da unidade nas barras (`R$ 320`, `45%`, `30 min`);
-  - casas decimais das barras: 0 quando todos os valores são inteiros, senão 2;
-  - o número herói não desce de 170 px: um número que não cabe (ex.: `R$ 1.250,50`, `1.000.000`) dá erro, em vez de encolher;
-  - na `tela_cheia` o fundo entra seco (só o conteúdo faz a entrada de 0,4 s).
+- **Decisões do Kali (20/12/2026), sobre o que o pedido não definia ou onde eu tinha divergido:**
+  - barras sem destaque em `#D2D1CD`, como no pedido (não o `K.cimento`, `#F5F3EF`): confirmado;
+  - posição da unidade nas barras (`R$ 320`, `45%`, `30 min`): mantida;
+  - casas decimais das barras (0 quando todos os valores são inteiros, senão 2): mantidas;
+  - o número herói pode ficar abaixo de 170 px: um número longo (ex.: `R$ 1.250,50`, `1.000.000`) encolhe até caber, com piso de 96 px (o piso é escolha minha, quase o dobro do título de 56 px);
+  - na `tela_cheia`, o Kali escolhe a entrada do fundo: `transicao_fundo` `seca` (padrão, o fundo aparece de uma vez) ou `gradual` (o fundo entra em 0,4 s junto com o conteúdo). Na sobreposição o parâmetro só avisa, porque o painel já entra com o conteúdo.
 - **Render medido no PC (2 núcleos):** ~8 s para um gráfico de 3 s (64 quadros até o estático; ~80 ms por quadro, dos quais ~45 ms são o print do Chromium). Um gráfico de 6 s leva ~11 s no PC. Recortar o print ao painel economizou só ~10 ms por quadro no teste.
 
 ## 6. Decisões pendentes do Kali
 
-As do PR C, na seção 5.4: posição da unidade, casas decimais das barras, mínimo de 170 px do número, entrada seca do fundo na tela cheia, cor `#D2D1CD` (o pedido) em vez do `K.cimento` (`#F5F3EF`) nas barras sem destaque, e o ajuste para o render do gráfico, que no Cloud Run deve passar dos 15 s da meta.
+O ajuste para o render do gráfico, que no Cloud Run deve passar dos 15 s da meta (estimativa: ~17 s para 3 s de gráfico e ~27 s para 6 s). As outras perguntas do PR C foram respondidas em 20/12/2026 (seção 5.4).

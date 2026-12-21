@@ -537,6 +537,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         posicao: Literal[grafico.POSICOES] | None = None,
         fundo: Literal[tuple(grafico.FUNDOS)] | None = None,
         titulo: Annotated[str, Field(max_length=grafico.MAX_TITULO)] | None = None,
+        transicao_fundo: Literal[grafico.TRANSICOES] | None = None,
         id: str | None = None,
         z: Z | None = None,
         restaurar: list[RestauraGrafico] | None = None,
@@ -556,13 +557,16 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         - lista: {itens: 2 a 5 textos de até 28 caracteres}, entrando um a um com marcador azul.
         modo sobreposicao (padrão): painel na cor de fundo (grafite ou primary), 80% de opacidade,
         posicao topo (começa em y=260, padrão) ou centro; tela_cheia: cobre o quadro inteiro na cor
-        de fundo durante o gráfico (o vídeo e o áudio seguem por baixo). titulo: até 40 caracteres,
-        em cima. O gráfico ocupa no máximo 40% da altura e o número herói no mínimo 170 px: se não
-        couber (ex.: 4 barras com título em duas linhas, ou "R$ 1.250,50"), o erro diz o que encurtar.
+        de fundo durante o gráfico (o vídeo e o áudio seguem por baixo); transicao_fundo seca (padrão:
+        o fundo aparece de uma vez) ou gradual (o fundo entra em 0,4 s junto com o conteúdo).
+        titulo: até 40 caracteres, em cima. O número herói tem de 220 a 170 px e encolhe até 96 px se
+        for longo (ex.: "R$ 1.250,50"). O gráfico ocupa no máximo 40% da altura: se não couber (ex.: 4
+        barras com título em duas linhas), o erro diz o que encurtar.
         Na edição, dados troca o conjunto inteiro; trocar o tipo pede dados novos.
         restaurar: campos que voltam ao padrão (ex.: ["titulo"]). z padrão 20. Renderiza na hora;
         previa=True (padrão) devolve previa_quadro. Não invalida nenhuma etapa: depois rode compor."""
-        parcial = _parcial(tipo=tipo, duracao=duracao, modo=modo, posicao=posicao, fundo=fundo, titulo=titulo)
+        parcial = _parcial(tipo=tipo, duracao=duracao, modo=modo, posicao=posicao, fundo=fundo, titulo=titulo,
+                           transicao_fundo=transicao_fundo)
         if dados is not None:
             parcial["dados"] = dados.model_dump(exclude_none=True)
         return await iniciar_e_esperar(

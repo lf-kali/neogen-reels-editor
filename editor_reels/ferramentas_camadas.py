@@ -292,6 +292,8 @@ def criar_grafico(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str |
         raise ValueError("Gráfico novo precisa de inicio (segundo no vídeo montado); o fim é inicio + duracao.")
     avisos = (["posicao só vale no modo sobreposicao: no tela_cheia o gráfico fica no centro."]
               if p["modo"] == "tela_cheia" and "posicao" in params else [])
+    avisos += (["transicao_fundo só vale no modo tela_cheia: na sobreposicao o painel já entra com o conteúdo."]
+               if p["modo"] == "sobreposicao" and "transicao_fundo" in params else [])
     desenho = grafico.desenhar(p, cfg.pasta_fontes)
     rascunho = {"id": cid or camadas.novo_id(doc), "tipo": "grafico", "params": p, "desenho": desenho,
                 **({"render": atual["render"]} if atual and atual.get("render") else {})}

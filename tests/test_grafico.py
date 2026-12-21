@@ -71,6 +71,7 @@ def test_com_unidade(unidade, esperado):
     ({**LISTA, "modo": "janela"}, "modo"),
     ({**LISTA, "posicao": "base"}, "posicao"),
     ({**LISTA, "fundo": "sol"}, "fundo"),
+    ({**LISTA, "transicao_fundo": "lenta"}, "transicao_fundo"),
     ({**LISTA, "titulo": "x" * 41}, "passa de 40"),
     ({**LISTA, "cor": "azul"}, "não conhece: cor"),
 ])
@@ -112,9 +113,14 @@ def test_numero_conta_ate_o_valor_exato_e_barras_proporcionais():
                          FONTES)
     textos = d["conteudo"]["textos"]
     assert textos[0] == "0,00" and textos[-1] == "1.250,50" and len(textos) == d["est"] + 1
-    # 170 px é o mínimo do pedido: um número que não cabe nem assim dá erro claro, sem encolher mais.
-    with pytest.raises(ValueError, match="não cabe no painel nem a 170 px"):
-        grafico.desenhar(grafico.normalizar({"tipo": "numero", "dados": {"valor": 1250.5, "casas_decimais": 2,
+    assert d["conteudo"]["px"] >= 170
+    # Número longo encolhe abaixo de 170 px até caber (decisão do Kali, 20/12/2026), com piso de 96 px.
+    longo = grafico.desenhar(grafico.normalizar({"tipo": "numero", "dados": {"valor": 1250.5, "casas_decimais": 2,
+                                                                             "prefixo": "R$ "}}), FONTES)
+    assert 96 <= longo["conteudo"]["px"] < 170
+    assert grafico.largura(FONTES, grafico.FONTE_800, longo["conteudo"]["px"], "R$ 1.250,50") <= grafico.INTERNO_L
+    with pytest.raises(ValueError, match="não cabe no painel nem a 96 px"):
+        grafico.desenhar(grafico.normalizar({"tipo": "numero", "dados": {"valor": 1.5e14, "casas_decimais": 2,
                                                                          "prefixo": "R$ "}}), FONTES)
     b = grafico.desenhar(grafico.normalizar(BARRAS), FONTES)["conteudo"]["barras"]
     assert [x["valor"] for x in b] == ["R$ 320", "R$ 180", "R$ 40"]
@@ -161,6 +167,23 @@ def test_render_de_cada_tipo_nos_dois_modos(tmp_path, params, modo):
         assert info["streams"][0]["tags"]["alpha_mode"] == "1"
 
 
+def _alfa_canto(webm: Path, quadro: int) -> int:
+    """Transparência do pixel (10, 10) no quadro pedido (o decodificador libvpx lê o alfa do VP9)."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-c:v", "libvpx-vp9", "-i", str(webm), "-vf",
+                        f"select='eq(n,{quadro})',crop=2:2:10:10", "-frames:v", "1", "-f", "rawvideo",
+                        "-pix_fmt", "rgba", "-"], capture_output=True, check=True)
+    return r.stdout[3]
+
+
+@pytest.mark.parametrize("transicao, primeiro", [("seca", 255), ("gradual", 0)])
+def test_transicao_do_fundo_na_tela_cheia(tmp_path, transicao, primeiro):
+    p = grafico.normalizar({**LISTA, "modo": "tela_cheia", "duracao": 2.0, "transicao_fundo": transicao})
+    saida = tmp_path / "g.webm"
+    r = motor_html.renderizar(BASE, grafico.corpo({"id": "c1", "desenho": grafico.desenhar(p, FONTES)}), saida)
+    assert _alfa_canto(saida, 0) == pytest.approx(primeiro, abs=2)
+    assert _alfa_canto(saida, r.quadros_renderizados - 1) == 255  # depois da entrada, opaco nos dois
+
+
 # ------------------------------------------------------------------ fluxo na pasta
 
 
@@ -191,10 +214,15 @@ def test_grafico_na_pasta_edicao_restaurar_e_compor_mantem_duracao_e_audio(corta
     r = ferramentas_camadas.criar_grafico(cfg, pasta, nada, {"modo": "tela_cheia", "posicao": "centro"}, "c1",
                                           previa=False)
     assert r["avisos"] and "posicao só vale" in r["avisos"][0]
-    r = ferramentas_camadas.criar_grafico(cfg, pasta, nada, {}, "c1", restaurar=["modo", "posicao", "titulo"],
-                                          previa=False)
+    r = ferramentas_camadas.criar_grafico(cfg, pasta, nada, {"transicao_fundo": "gradual"}, "c1", previa=False)
+    assert "avisos" not in r and camadas.ler(pasta)["camadas"][0]["desenho"]["fundoGradual"] is True
+    r = ferramentas_camadas.criar_grafico(cfg, pasta, nada, {}, "c1",
+                                          restaurar=["modo", "posicao", "titulo", "transicao_fundo"], previa=False)
     c = camadas.ler(pasta)["camadas"][0]
     assert c["params"]["modo"] == "sobreposicao" and c["params"]["titulo"] is None and c["z"] == 20
+    assert c["params"]["transicao_fundo"] == "seca"
+    r = ferramentas_camadas.criar_grafico(cfg, pasta, nada, {"transicao_fundo": "gradual"}, "c1", previa=False)
+    assert "transicao_fundo só vale no modo tela_cheia" in r["avisos"][0]
     assert pipeline.listar_camadas(pasta)["camadas"][0]["resumo"].endswith(": número 90 dias")
 
     base = dir_pasta / "_editor" / "montado.mp4"

@@ -27,6 +27,7 @@ from . import camadas, motor_html, video
 TIPOS = ("numero", "barras", "lista")
 MODOS = ("sobreposicao", "tela_cheia")
 POSICOES = ("topo", "centro")
+TRANSICOES = ("seca", "gradual")  # entrada do fundo na tela_cheia (decisão do Kali, 20/12/2026)
 FUNDOS = {"grafite": "#1B1A18", "primary": "#1F4FC8"}
 FPS = 30
 DURACAO = (2.0, 6.0)
@@ -35,7 +36,8 @@ BARRAS_ITENS, MAX_ROTULO = (2, 4), 24
 LISTA_ITENS, MAX_ITEM = (2, 5), 28
 MAX_CASAS = 2
 VALOR_MAX = 10 ** 15  # acima disso o Decimal do formatar_br estoura e nada caberia no painel
-PADROES = {"duracao": 3.0, "modo": "sobreposicao", "posicao": "topo", "fundo": "grafite", "titulo": None}
+PADROES = {"duracao": 3.0, "modo": "sobreposicao", "posicao": "topo", "fundo": "grafite", "titulo": None,
+           "transicao_fundo": "seca"}
 CAMPOS = ("tipo", "dados", *PADROES)
 
 # Visual (docs/graficos-animados-claude-code.md)
@@ -49,7 +51,9 @@ ALTURA_MAX = round(0.4 * video.ALTURA)  # 768: no máximo 40% da altura
 LIMITE_LEGENDA = video.ALTURA - 560  # a faixa da legenda começa 560 px acima da base
 ENTRADA_S, ACAO, ATRASO_BARRA, ATRASO_ITEM, ITEM_S = 0.4, 0.7, 0.15, 0.2, 0.3
 TITULO_PX, TITULO_MIN = 56, 40
-NUMERO_PX = (170, 220)
+# 220 a 170 px é o tamanho do pedido; um número longo (ex.: "R$ 1.250,50") desce até 96 px para caber
+# (decisão do Kali, 20/12/2026), quase o dobro do título.
+NUMERO_PX = (96, 220)
 LEGENDA_PX, ROTULO_PX, VALOR_PX, BARRA_ALTURA = 48, 40, 40, 56
 ITEM_PX, ITEM_MIN, MARCADOR_R = 52, 40, 12
 FONTE_800, FONTE_600 = "Inter-ExtraBold.ttf", "Inter-SemiBold.ttf"
@@ -167,6 +171,8 @@ def validar(p: dict) -> None:
         raise ValueError(f"modo: {', '.join(MODOS)}.")
     if p["posicao"] not in POSICOES:
         raise ValueError(f"posicao: {', '.join(POSICOES)} (só no modo sobreposicao).")
+    if p["transicao_fundo"] not in TRANSICOES:
+        raise ValueError(f"transicao_fundo: {', '.join(TRANSICOES)} (só no modo tela_cheia).")
     if p["fundo"] not in FUNDOS:
         raise ValueError(f"fundo: {', '.join(FUNDOS)}.")
     if p["titulo"] is not None:
@@ -315,7 +321,7 @@ def desenhar(p: dict, pasta_fontes: Path) -> dict:
     if y + h > LIMITE_LEGENDA:  # não acontece com os limites de hoje; fica como trava
         raise ValueError("O gráfico invadiria a faixa da legenda.")
     return {"tipo": p["tipo"], "fps": FPS, "total": total, "est": est, "tFim": t_fim, "modo": p["modo"],
-            "fundo": FUNDOS[p["fundo"]], "painel": {"x": PAINEL_X, "y": y, "l": PAINEL_L, "a": h},
+            "fundo": FUNDOS[p["fundo"]], "fundoGradual": p["transicao_fundo"] == "gradual", "painel": {"x": PAINEL_X, "y": y, "l": PAINEL_L, "a": h},
             "titulo": titulo, "conteudo": conteudo}
 
 
@@ -372,7 +378,9 @@ _JS = r"""
     render(q) {
       const t = q / D.fps, e = ease(t / __ENT__), dy = Math.round(40 * (1 - e));
       const tela = D.modo === 'tela_cheia';
-      const fundo = tela ? `<rect x="0" y="0" width="__W__" height="__H__" fill="${D.fundo}"/>`
+      // Na tela cheia o fundo entra seco ou, com transicao_fundo gradual, junto com o conteúdo (0,4 s).
+      const fundo = tela ? `<rect x="0" y="0" width="__W__" height="__H__" fill="${D.fundo}"` +
+          (D.fundoGradual ? ` opacity="${e.toFixed(3)}"/>` : '/>')
         : `<rect x="${P.x}" y="${P.y}" width="${P.l}" height="${P.a}" rx="__RAIO__" fill="${D.fundo}" fill-opacity="__OP__"/>`;
       const [tt, topo] = titulo(P.y + PAD, D.tipo === 'numero');
       const corpo = D.tipo === 'numero' ? numero(q, topo) : D.tipo === 'barras' ? barras(t, topo) : lista(t, topo);
