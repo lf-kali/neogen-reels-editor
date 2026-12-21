@@ -156,4 +156,4 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 
 ## 6. Decisões pendentes do Kali
 
-O ajuste para o render do gráfico, que no Cloud Run deve passar dos 15 s da meta (estimativa: ~17 s para 3 s de gráfico e ~27 s para 6 s). As outras perguntas do PR C foram respondidas em 20/12/2026 (seção 5.4).
+Nenhuma. O render do gráfico passa dos 15 s da meta no Cloud Run (estimativa: ~17 s para 3 s de gráfico e ~27 s para 6 s); o Kali aceitou assim no PR C e pôs no backlog o render em 2 abas do Chromium (20/12/2026, registrado no CLAUDE.md). As outras perguntas do PR C foram respondidas na seção 5.4.
