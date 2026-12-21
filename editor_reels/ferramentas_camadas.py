@@ -14,9 +14,10 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import apoio, camada_html, camada_logo, camada_texto, camadas, fases, grafico, motor_html, video
+from . import apoio, camada_html, camada_logo, camada_midia, camada_texto, camadas, fases, grafico, motor_html, video
 from .config import Config
 from .fases import compor as compositor
+from .fases import cor, efeitos
 from .pastas import SUB_EDITOR, Pasta
 
 PREVIA_QUADRO = "previa-quadro"  # .png
@@ -72,6 +73,69 @@ def _entrada_logo(cfg: Config, camada: dict, origem: Path, duracao: float) -> tu
     return compositor.Entrada(camada, png, tipo="imagem", geometria=geo), ajustes
 
 
+def baixar_midia(cfg: Config, pasta: Pasta, p: dict, tmp: Path) -> Path:
+    """Arquivo local da mídia: de marca/ (no servidor) ou baixado de broll/ (uma vez por pasta temporária)."""
+    if camada_midia.eh_marca(p):
+        local = Path(cfg.pasta_marca) / camada_midia.nome_marca(p)
+        if not local.is_file():
+            raise ValueError(f"{p['arquivo']} não está em marca/. Logos novas vêm do Kali (SVG convertido em PNG).")
+        return local
+    local = tmp / f"midia-{p['arquivo']}"
+    if not local.exists() and not pasta.baixar_nome(p["arquivo"], local, sub=efeitos.SUB_BROLL):
+        disponiveis = ", ".join(sorted(a.nome for a in pasta.listar(efeitos.SUB_BROLL))) or "nenhum"
+        raise ValueError(f"Não achei {p['arquivo']!r} em broll/. Arquivos: {disponiveis}.")
+    return local
+
+
+def conferir_trecho(p: dict, local: Path, duracao: float) -> None:
+    """Vídeo: o trecho pedido tem de existir no arquivo (foto e PNG de marca/ não têm tempo)."""
+    if camada_midia.eh_foto(p) or camada_midia.eh_marca(p):
+        return
+    efeitos.validar_trecho_do_arquivo(efeitos.Cobertura(p["arquivo"], p["inicio_no_arquivo"], 0.0, duracao), local)
+
+
+class _CorDaMidia:
+    """Correção de cor da mídia (a do B-roll): só existe se a etapa cor rodou; montada uma vez por compor."""
+
+    def __init__(self, cfg: Config, pasta: Pasta, origem: Path, tmp: Path):
+        self.cfg, self.pasta, self.origem, self.tmp = cfg, pasta, origem, tmp
+        self._correcao: efeitos.Correcao | None | bool = False
+
+    def correcao(self) -> efeitos.Correcao | None:
+        if self._correcao is False:
+            etapa_cor = apoio.estado(self.pasta).get("etapas", {}).get("cor")
+            if not etapa_cor:
+                self._correcao = None
+            else:
+                lut = self.tmp / "lut-midia.cube"
+                cor.misturar_cube(self.cfg.cor_lut, float(etapa_cor.get("intensidade_lut", 1.0)), lut)
+                self._correcao = efeitos.Correcao(alvo_luma=efeitos.alvo_luma(self.origem), lut_misturado=lut)
+        return self._correcao
+
+
+def _entrada_midia(cfg: Config, pasta: Pasta, camada: dict, tmp: Path, cor_midia: _CorDaMidia
+                   ) -> tuple[compositor.Entrada, list[str]]:
+    p = camada["params"]
+    local = baixar_midia(cfg, pasta, p, tmp)
+    origem = camada_midia.tamanho_origem(local, camada_midia.eh_foto(p) or camada_midia.eh_marca(p))
+    geo = camada_midia.geometria(p, origem)
+    mascara = None
+    if p["raio"] > 0:
+        mascara = camada_midia.gerar_mascara(tmp / f"mascara-{camada['id']}.png", geo[2], geo[3], p["raio"])
+    info, ajustes = {"origem": origem}, []
+    correcao = None if camada_midia.eh_marca(p) else cor_midia.correcao()
+    if correcao is not None:
+        dur = camada["fim"] - camada["inicio"]
+        rgb = efeitos.medir_broll(efeitos.Cobertura(p["arquivo"], p["inicio_no_arquivo"], 0.0, dur), local)
+        ganhos = cor.ganho(rgb, correcao.alvo_luma) if rgb else None
+        if ganhos:
+            # O compositor roda o ffmpeg na pasta do LUT (o lut3d procura o arquivo pelo nome).
+            info.update(ganhos=ganhos, lut=str(correcao.lut_misturado))
+            ajustes.append(f"mídia {camada['id']}: cor do vídeo (vermelho {ganhos[0]}, verde {ganhos[1]}, "
+                           f"azul {ganhos[2]})")
+    return compositor.Entrada(camada, local, tipo="midia", mascara=mascara, geometria=geo, midia=info), ajustes
+
+
 def entradas_do_compor(cfg: Config, pasta: Pasta, doc: dict, origem: Path, duracao: float, tmp: Path,
                        progresso: Callable[[str], None], instante: float | None = None
                        ) -> tuple[dict, list[compositor.Entrada], list[str], list[str], list[str]]:
@@ -79,6 +143,7 @@ def entradas_do_compor(cfg: Config, pasta: Pasta, doc: dict, origem: Path, durac
     tela nesse segundo). Devolve o documento com os renders atualizados, as entradas, os avisos, os renders
     antigos a apagar e os ajustes (os gravados nas camadas e os escolhidos agora, como a variante da logo)."""
     base_html = None
+    cor_midia = _CorDaMidia(cfg, pasta, origem, tmp)
     entradas, avisos, antigos, ajustes, por_id = [], [], [], [], {}
     limite = time.monotonic() + compositor.RENDER_TOTAL_S
 
@@ -97,6 +162,9 @@ def entradas_do_compor(cfg: Config, pasta: Pasta, doc: dict, origem: Path, durac
                 entrada, nova, antigo = _entrada_texto(cfg, camada, tmp), camada, None
             elif camada["tipo"] == "logo":
                 (entrada, extra), nova, antigo = _entrada_logo(cfg, camada, origem, duracao), camada, None
+                ajustes += extra
+            elif camada["tipo"] == "midia":
+                (entrada, extra), nova, antigo = _entrada_midia(cfg, pasta, camada, tmp, cor_midia), camada, None
                 ajustes += extra
             else:
                 restante = limite - time.monotonic()
@@ -309,5 +377,34 @@ def criar_grafico(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str |
     doc = camadas.salvar(doc, camada)
     gravar_camadas(pasta, doc, [antigo] if antigo else [])
     extra = {"fim": camada["fim"], "painel": desenho["painel"], **_restaurados(pedidos, camada)}
+    resposta = _resposta(camada, atual is not None, avisos, extra)
+    return _com_previa(cfg, pasta, doc, camada, progresso, resposta) if previa else resposta
+
+
+def criar_midia(cfg: Config, pasta: Pasta, progresso, params: dict, cid: str | None = None,
+                inicio: float | None = None, fim: float | None = None, z: int | None = None,
+                mescla: str | None = None, opacidade: float | None = None, previa: bool = False,
+                restaurar=()) -> dict:
+    """camada_midia: grava a camada (o ffmpeg desenha no compor). Baixa o arquivo para medir e conferir o trecho."""
+    pedidos = _restaurar("midia", restaurar, camada_midia.PADROES, params, z=z, mescla=mescla, opacidade=opacidade)
+    doc = camadas.ler(pasta)
+    atual = _atual(doc, cid, "midia")
+    p = camada_midia.normalizar(params, atual["params"] if atual else None, pedidos)
+    ini, fi = _tempos(atual, inicio, fim)
+    mescla_final = mescla if mescla is not None else (atual or {}).get("mescla", "normal")
+    if camada_midia.eh_marca(p) and mescla_final != "normal":
+        raise ValueError("Arquivo de marca/ usa sempre mescla normal (regra da marca).")
+    with apoio.temp(cfg) as tmp:
+        progresso(f"conferindo {p['arquivo']}")
+        local = baixar_midia(cfg, pasta, p, tmp)
+        conferir_trecho(p, local, fi - ini)
+        origem = camada_midia.tamanho_origem(local, camada_midia.eh_foto(p) or camada_midia.eh_marca(p))
+    camada = camadas.montar(doc, "midia", ini, fi, p, cid, z, mescla, opacidade, pedidos)
+    x, y, w, h = camada_midia.geometria(p, origem)
+    camada = {**camada, "caixa": [x, y, x + w, y + h]}
+    avisos = camada_midia.avisos(camada["id"], p, origem)
+    doc = camadas.salvar(doc, camada)
+    camadas.gravar(pasta, doc)
+    extra = {"fim": camada["fim"], "caixa": camada["caixa"], **_restaurados(pedidos, camada)}
     resposta = _resposta(camada, atual is not None, avisos, extra)
     return _com_previa(cfg, pasta, doc, camada, progresso, resposta) if previa else resposta

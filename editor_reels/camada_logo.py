@@ -156,9 +156,14 @@ def args_entrada(png: Path, camada: dict) -> list[str]:
 
 def cadeia(k: int, camada: dict, w: int, h: int) -> str:
     """[k:v] -> [c{k}]: logo escalada, com entrada e saída, no tempo do vídeo montado."""
+    return ",".join([f"[{k}:v]scale={w}:{h}:flags=lanczos", "format=rgba", *cauda(camada, w, h)]) + f"[c{k}]"
+
+
+def cauda(camada: dict, w: int, h: int) -> list[str]:
+    """Entrada, saída, opacidade e deslocamento no tempo de uma imagem rgba de w x h (logo e camada_midia)."""
     p = camada["params"]
     duracao = camada["fim"] - camada["inicio"]
-    partes = [f"[{k}:v]scale={w}:{h}:flags=lanczos", "format=rgba"]
+    partes = []
     if p["entrada"] == "carimbo":
         pw, ph = 2 * round(w * CARIMBO / 2), 2 * round(h * CARIMBO / 2)
         # Tela de tamanho fixo (pw x ph, a logo no meio em 1x) e zoompan de 1.35x a 1x: no ffmpeg 7.1 (o da
@@ -177,7 +182,7 @@ def cadeia(k: int, camada: dict, w: int, h: int) -> str:
     if camada.get("opacidade", 1) < 1:
         partes.append(f"colorchannelmixer=aa={camada['opacidade']:.3f}")
     partes.append(f"setpts=PTS-STARTPTS+{camada['inicio']:.3f}/TB")
-    return ",".join(partes) + f"[c{k}]"
+    return partes
 
 
 def posicao_overlay(camada: dict, x: int, y: int, w: int, h: int) -> tuple[str, str]:

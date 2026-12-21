@@ -18,13 +18,16 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from pathlib import Path
 
 from . import camadas, motor_html, video
 
-TIPOS = ("numero", "barras", "lista")
+# frase (PR D): o gancho e o CTA viram gráficos (decisão do Kali, 20/12/2026).
+TIPOS = ("numero", "barras", "lista", "frase")
 MODOS = ("sobreposicao", "tela_cheia")
 POSICOES = ("topo", "centro")
 TRANSICOES = ("seca", "gradual")  # entrada do fundo na tela_cheia (decisão do Kali, 20/12/2026)
@@ -34,6 +37,7 @@ DURACAO = (2.0, 6.0)
 MAX_TITULO = 40
 BARRAS_ITENS, MAX_ROTULO = (2, 4), 24
 LISTA_ITENS, MAX_ITEM = (2, 5), 28
+MAX_FRASE, FRASE_LINHAS = 90, 3
 MAX_CASAS = 2
 VALOR_MAX = 10 ** 15  # acima disso o Decimal do formatar_br estoura e nada caberia no painel
 PADROES = {"duracao": 3.0, "modo": "sobreposicao", "posicao": "topo", "fundo": "grafite", "titulo": None,
@@ -54,6 +58,8 @@ TITULO_PX, TITULO_MIN = 56, 40
 # 220 a 170 px é o tamanho do pedido; um número longo (ex.: "R$ 1.250,50") desce até 96 px para caber
 # (decisão do Kali, 20/12/2026), quase o dobro do título.
 NUMERO_PX = (96, 220)
+FRASE_PX = (56, 96)  # a frase começa em 96 px e desce até caber em 3 linhas
+ATRASO_LINHA = 0.15
 LEGENDA_PX, ROTULO_PX, VALOR_PX, BARRA_ALTURA = 48, 40, 40, 56
 ITEM_PX, ITEM_MIN, MARCADOR_R = 52, 40, 12
 FONTE_800, FONTE_600 = "Inter-ExtraBold.ttf", "Inter-SemiBold.ttf"
@@ -155,7 +161,36 @@ def _validar_lista(d: dict) -> None:
         _texto(item, f"Item {n} da lista", MAX_ITEM)
 
 
-VALIDAR_DADOS = {"numero": _validar_numero, "barras": _validar_barras, "lista": _validar_lista}
+def _comparavel(palavra: str) -> str:
+    sem_acento = unicodedata.normalize("NFD", palavra.casefold())
+    return re.sub(r"[^\w]", "", "".join(c for c in sem_acento if unicodedata.category(c) != "Mn"))
+
+
+def indice_destaque(texto: str, destaque: str | None) -> int | None:
+    """Índice da palavra de destaque em texto.split() (sem diferença de maiúscula, acento ou pontuação)."""
+    if not destaque:
+        return None
+    if len(destaque.split()) != 1:
+        raise ValueError(f"dados.destaque é uma palavra só (veio {destaque!r}).")
+    alvo = _comparavel(destaque)
+    for k, palavra in enumerate(texto.split()):
+        if _comparavel(palavra) == alvo:
+            return k
+    raise ValueError(f"A palavra de destaque {destaque!r} não está no texto {texto!r}.")
+
+
+def _validar_frase(d: dict) -> None:
+    _sem_extra(d, {"texto", "destaque"}, "frase")
+    if "texto" not in d:
+        raise ValueError("O gráfico de frase precisa de dados.texto.")
+    _texto(d["texto"], "dados.texto", MAX_FRASE)
+    if d.get("destaque") is not None:
+        _texto(d["destaque"], "dados.destaque")
+        indice_destaque(d["texto"], d["destaque"])
+
+
+VALIDAR_DADOS = {"numero": _validar_numero, "barras": _validar_barras, "lista": _validar_lista,
+                 "frase": _validar_frase}
 
 
 def validar(p: dict) -> None:
@@ -302,6 +337,36 @@ def _conteudo_lista(p: dict, pasta: Path) -> tuple[dict, int]:
     return {"itens": itens, "px": px, "linha": linha, "vao": 24, "recuo": recuo}, len(itens) * linha + (len(itens) - 1) * 24
 
 
+def _quebrar(pasta: Path, palavras: list[str], px: int) -> list[list[int]]:
+    """Índices das palavras de cada linha, quebrando quando a linha passa da largura do painel."""
+    linhas, atual = [], []
+    for k in range(len(palavras)):
+        tentativa = atual + [k]
+        if atual and largura(pasta, FONTE_800, px, " ".join(palavras[i] for i in tentativa)) > INTERNO_L:
+            linhas.append(atual)
+            atual = [k]
+        else:
+            atual = tentativa
+    return linhas + [atual]
+
+
+def _conteudo_frase(p: dict, pasta: Path) -> tuple[dict, int]:
+    d = p["dados"]
+    palavras = d["texto"].split()
+    k = indice_destaque(d["texto"], d.get("destaque"))
+    for px in range(FRASE_PX[1], FRASE_PX[0] - 1, -2):
+        linhas = _quebrar(pasta, palavras, px)
+        cabe = all(largura(pasta, FONTE_800, px, " ".join(palavras[i] for i in ln)) <= INTERNO_L for ln in linhas)
+        if len(linhas) <= FRASE_LINHAS and cabe:
+            break
+    else:
+        raise ValueError(f"A frase não cabe em {FRASE_LINHAS} linhas nem a {FRASE_PX[0]} px: encurte.")
+    linha = round(px * 1.2)
+    conteudo = {"px": px, "linha": linha,
+                "linhas": [[[palavras[i], i == k] for i in ln] for ln in linhas]}
+    return conteudo, len(linhas) * linha
+
+
 def desenhar(p: dict, pasta_fontes: Path) -> dict:
     """Tudo o que o corpo JS precisa, já medido e posicionado (vai em camada["desenho"])."""
     total, est = quadros(float(p["duracao"]))
@@ -311,6 +376,8 @@ def desenhar(p: dict, pasta_fontes: Path) -> dict:
         conteudo, altura = _conteudo_numero(p, pasta_fontes, est, t_fim)
     elif p["tipo"] == "barras":
         conteudo, altura = _conteudo_barras(p, pasta_fontes)
+    elif p["tipo"] == "frase":
+        conteudo, altura = _conteudo_frase(p, pasta_fontes)
     else:
         conteudo, altura = _conteudo_lista(p, pasta_fontes)
     h = 2 * PAD + _altura_titulo(titulo) + altura
@@ -374,6 +441,19 @@ _JS = r"""
         txt(X + C.recuo, meio + Math.round(C.px * 0.36), s, C.px, 600, '#FFFFFF') + '</g>';
     }).join('');
   }
+  function frase(t, topo) {
+    const C = D.conteudo, n = C.linhas.length;
+    const d = Math.max(0.05, Math.min(__IS__, (D.tFim - __ENT__) - __AL__ * (n - 1)));
+    return C.linhas.map((ln, i) => {
+      const e = ease((t - (__ENT__ + __AL__ * i)) / d);
+      if (e <= 0) return '';
+      const base = topo + i * C.linha + Math.round(C.px * 0.95);
+      const spans = ln.map(([w, sol], j) => `<tspan fill="${sol ? '__SOL__' : '#FFFFFF'}">${esc(w)}${j < ln.length - 1 ? ' ' : ''}</tspan>`).join('');
+      return `<g transform="translate(0 ${Math.round(40 * (1 - e))})" opacity="${e.toFixed(3)}">` +
+        `<text x="540" y="${base}" font-family="Inter" font-weight="800" font-size="${C.px}" text-anchor="middle" ` +
+        `xml:space="preserve">${spans}</text></g>`;
+    }).join('');
+  }
   window.CAMADA = {fps: D.fps, largura: __W__, altura: __H__, totalQuadros: D.total, estaticoAPartir: D.est,
     render(q) {
       const t = q / D.fps, e = ease(t / __ENT__), dy = Math.round(40 * (1 - e));
@@ -382,8 +462,9 @@ _JS = r"""
       const fundo = tela ? `<rect x="0" y="0" width="__W__" height="__H__" fill="${D.fundo}"` +
           (D.fundoGradual ? ` opacity="${e.toFixed(3)}"/>` : '/>')
         : `<rect x="${P.x}" y="${P.y}" width="${P.l}" height="${P.a}" rx="__RAIO__" fill="${D.fundo}" fill-opacity="__OP__"/>`;
-      const [tt, topo] = titulo(P.y + PAD, D.tipo === 'numero');
-      const corpo = D.tipo === 'numero' ? numero(q, topo) : D.tipo === 'barras' ? barras(t, topo) : lista(t, topo);
+      const [tt, topo] = titulo(P.y + PAD, D.tipo === 'numero' || D.tipo === 'frase');
+      const corpo = D.tipo === 'numero' ? numero(q, topo) : D.tipo === 'barras' ? barras(t, topo)
+        : D.tipo === 'frase' ? frase(t, topo) : lista(t, topo);
       PALCO.innerHTML = (tela ? fundo : '') +
         `<g transform="translate(0 ${dy})" opacity="${e.toFixed(3)}">${tela ? '' : fundo}${tt}${corpo}</g>`;
     }};
@@ -398,7 +479,7 @@ def corpo(camada: dict) -> str:
     dados = json.dumps(desenho, ensure_ascii=True).replace("</", "<\\/")
     trocas = {"__IX__": INTERNO_X, "__IL__": INTERNO_L, "__PAD__": PAD,
               "__LPX__": LEGENDA_PX, "__RPX__": ROTULO_PX, "__VPX__": VALOR_PX, "__BA__": BARRA_ALTURA,
-              "__ENT__": ENTRADA_S, "__AB__": ATRASO_BARRA, "__AI__": ATRASO_ITEM, "__IS__": ITEM_S,
+              "__ENT__": ENTRADA_S, "__AB__": ATRASO_BARRA, "__AI__": ATRASO_ITEM, "__AL__": ATRASO_LINHA, "__SOL__": SOL, "__IS__": ITEM_S,
               "__MR__": MARCADOR_R, "__AZUL__": AZUL_400, "__W__": video.LARGURA, "__H__": video.ALTURA,
               "__RAIO__": RAIO, "__OP__": OPACIDADE_PAINEL}
     js = _JS
@@ -414,6 +495,8 @@ def resumo(p: dict) -> str:
         return f"número {d.get('prefixo') or ''}{formatar_br(float(d['valor']), d.get('casas_decimais', 0))}{d.get('sufixo') or ''}"
     if p["tipo"] == "barras":
         return f"barras: {', '.join(i['rotulo'] for i in d['itens'])}"
+    if p["tipo"] == "frase":
+        return f"frase: {d['texto']}"
     return f"lista: {', '.join(d['itens'])}"
 
 

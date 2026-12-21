@@ -99,6 +99,10 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 | 16/12/2026 | Medida de desempenho no Cloud Run na pasta `2026-12-13-reels-teste` |
 | 16/12/2026 | Deploy da 0.4.1 e merge do PR #11; antes do PR C, resolver os campos que não voltam ao padrão depois de editados |
 | 16/12/2026 | Aceito o risco do Chromium com `--no-sandbox` (padrão do Playwright; o sandbox pede recursos que o Cloud Run não garante) |
+| 20/12/2026 | PR D: gancho e CTA viram `grafico_animado` com um tipo novo, `frase` (`texto` até 90, `destaque`), com a estilização dos outros gráficos (painel a 80%, Inter 800, entrada de 0,4 s, estático em 70%, 2 a 6 s); no lugar de `camada_texto`, como o pedido previa |
+| 20/12/2026 | PR D: a logo do `legendar` vira `camada_midia` com o PNG de `marca/`; arquivo de `marca/` não recebe cor, LUT nem zoom, e usa sempre mescla normal |
+| 20/12/2026 | PR D: a legenda lê o `camadas.json` só para consultar e desvia das caixas de `camada_texto` e dos painéis de gráfico (base 560; se a base estiver ocupada, logo acima da caixa) |
+| 20/12/2026 | PR D: a logo fica 30 px abaixo do painel do CTA, não em y=790 (no teste visual, o painel centrado em y=860 cobria a logo); a legenda desvia também dela |
 
 ## 5. O que foi feito, o que está em curso e o que falta
 
@@ -128,7 +132,7 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 ### 5.3 Ainda vai ser feito
 
 - **PR C (0.4.2), em revisão:** `grafico_animado` e `tratar_audio` com `modo_trilha="constante"`. Ver a seção 5.4.
-- **PR D:** `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela, com o período de transição em que os parâmetros antigos ainda funcionam e avisam.
+- **PR D (0.4.3), em revisão:** `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela. Ver a seção 5.5.
 - **Metas que faltam medir:**
   - **Desempenho no Cloud Run:** `compor` de um Reels de 30 s com 4 camadas em menos de 60 s. A meta de texto de 3 s em menos de 5 s muda de sentido, porque o texto não passa mais pelo Chromium: vira o custo do texto dentro do `compor`. Precisa da `camada_texto` (PR B) e de uma pasta de teste no Drive.
   - **Áudio constante:** ±0,3 LUFS da referência. Medido no PC no PR C: -14,7 LUFS contra -14,6 do `mixar.py` (dentro da margem).
@@ -153,6 +157,16 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
   - o número herói pode ficar abaixo de 170 px: um número longo (ex.: `R$ 1.250,50`, `1.000.000`) encolhe até caber, com piso de 96 px (o piso é escolha minha, quase o dobro do título de 56 px);
   - na `tela_cheia`, o Kali escolhe a entrada do fundo: `transicao_fundo` `seca` (padrão, o fundo aparece de uma vez) ou `gradual` (o fundo entra em 0,4 s junto com o conteúdo). Na sobreposição o parâmetro só avisa, porque o painel já entra com o conteúdo.
 - **Render medido no PC (2 núcleos):** ~8 s para um gráfico de 3 s (64 quadros até o estático; ~80 ms por quadro, dos quais ~45 ms são o print do Chromium). Um gráfico de 6 s leva ~11 s no PC. Recortar o print ao painel economizou só ~10 ms por quadro no teste.
+
+### 5.5 PR D (0.4.3)
+
+- **`camada_midia`** (`camada_midia.py`, `criar_midia` em `ferramentas_camadas.py`, entrada `midia` no compositor): seção 13.3 do pedido, toda pelo ffmpeg. `arquivo` de `broll/` (vídeo ou foto) ou `marca/<arquivo>.png`; `inicio_no_arquivo`; `largura` (padrão 720, altura pela proporção); `posicao` pela grade (padrão topo) ou `{x, y}`; `raio` 24; `borda` `nenhuma` ou `{cor, espessura}`; `entrada` e `saida` fade; `mescla`, `opacidade`, `z` 15, `restaurar`, `previa`. Cantos por uma máscara PNG (segunda entrada do ffmpeg) multiplicada pela transparência da mídia, para não estragar o fundo transparente da logo. Mídia de `broll/` com a cor e o LUT do B-roll e zoom lento na foto; `marca/` sem nada disso. Áudio ignorado. As animações de entrada e saída são as da `camada_logo` (a parte comum virou `camada_logo.cauda`).
+- **Achados da 1ª revisão, corrigidos:** foto com rotação EXIF saía esticada (agora medida como o ffmpeg a entrega); imagem muito alta e estreita gastava 8,6 GB no `compor` (altura limitada a 1920 px, escolha técnica minha); PNG recortado de `broll/` ganhava fundo preto quando a cor rodava.
+- **Tipo `frase` no `grafico_animado`:** quebra gulosa pela largura útil do painel, de 96 a 56 px em passos de 2, até 3 linhas; erro claro quando não cabe. O destaque compara sem diferença de maiúscula, acento e pontuação.
+- **`legendar`** (`textos_camadas.py`): gancho, CTA e logo viram camadas marcadas com a origem; chamar de novo edita a mesma camada (a origem passa pela edição pelo id) e chamar sem o parâmetro não apaga nada. Depois roda o `compor` (com o grão do último) e queima a legenda sobre ele. O resultado avisa que eles viraram camadas e traz `camadas_dos_textos`; `textos` continua com os tempos de gancho e CTA.
+- **Desvio da legenda:** genérico, pela geometria. A altura de cada frase é estimada pelo número de caracteres (0,6 do tamanho por caractere em 870 px úteis, até 3 linhas). Quando a base também está ocupada, a frase sobe acima da caixa e das seguintes no caminho; sem lugar até a área segura do topo, fica na base, por cima. Com margem acima de 712, a regra antiga (voltar para 560 no tempo do gancho e do CTA) passa a sair da mesma geometria.
+- **`aplicar_efeitos`:** o modo `janela` continua funcionando e avisa para usar a `camada_midia`.
+- **Fora do pedido, para depois:** `textos.mesclar`, `textos.eventos`, `textos.filtro_logo` e o parâmetro `logo` de `legenda.queimar` não são mais usados pelo `legendar` (ficam com os testes deles até a remoção ser decidida).
 
 ## 6. Decisões pendentes do Kali
 

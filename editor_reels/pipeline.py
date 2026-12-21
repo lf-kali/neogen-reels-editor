@@ -18,7 +18,7 @@ import time
 from typing import Callable
 from pathlib import Path
 
-from . import camadas, cortes, exportar, fases, ferramentas_camadas, legenda, textos, transcricao, video
+from . import camadas, cortes, exportar, fases, ferramentas_camadas, legenda, textos, textos_camadas, transcricao, video
 from .apoio import ARQ_ESTADO
 from .apoio import ao_mesmo_tempo as _ao_mesmo_tempo
 from .apoio import apagar_previas as _apagar_previas
@@ -451,29 +451,32 @@ def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[di
     if not palavras:
         raise ValueError("O vídeo montado não tem fala para legendar.")
     lista = legenda.frases(palavras, legenda.limites(cfg.legenda, estilo))
+    feitas, avisos_compor = {}, []
+    if gancho is not None or cta is not None or logo:
+        # PR D (0.4.3): gancho, CTA e logo viram camadas (grafico_animado frase e camada_midia) e o compor
+        # roda antes da legenda, que fica por cima de tudo.
+        feitas = textos_camadas.para_camadas(cfg, pasta, progresso, gancho, cta, logo, montagem["duracao"])
+        grao = (estado["etapas"].get("compor") or {}).get("grao", 0)
+        composto = compor(cfg, pasta, progresso, grao)
+        avisos_compor = [a for a in composto.get("avisos", []) if not a.startswith("O que já tinha sido feito")]
+        estado = _estado(pasta)
+        origem_etapa = fases.ultima(estado, ate="legenda")
     with _temp(cfg) as tmp:
         progresso("baixando o vídeo montado")
         origem = tmp / "origem.mp4"
         if not pasta.baixar_nome(estado["etapas"][origem_etapa]["arquivo"], origem, sub=SUB_EDITOR):
             raise ValueError("Não achei o vídeo montado em _editor/. Rode cortar de novo.")
-        duracao = video.sondar(origem).duracao
-        jan = textos.janelas(gancho, cta, duracao)
-        if logo and "cta" not in jan:
-            raise ValueError("A logo entra junto com o CTA: mande cta com logo=True.")
-        arq_logo = textos.arquivo_logo(cfg.pasta_marca) if logo else None
         texto_ass = legenda.gerar_ass(lista, cfg.legenda, posicao, maiusculas, destacar_palavra, estilo,
                                       margem_inferior)
+        # A legenda desvia das caixas de texto e dos painéis de gráfico (gancho e CTA inclusive).
+        texto_ass, desviadas = textos_camadas.desviar(texto_ass, textos_camadas.caixas(camadas.ler(pasta)))
         ass = tmp / "legenda.ass"
-        ass.write_text(textos.mesclar(texto_ass, posicao, gancho, cta, duracao, margem_inferior), "utf-8")
+        ass.write_text(texto_ass, "utf-8")
         srt = tmp / "legenda.srt"
         srt.write_text(legenda.gerar_srt(lista), "utf-8")
         progresso(f"queimando {len(lista)} frases de legenda")
         saida = tmp / "legendado.mp4"
-        filtro_logo = None
-        if arq_logo is not None:
-            inicio = jan["cta"][0]
-            filtro_logo = (textos.entrada_logo(arq_logo, inicio, duracao), textos.filtro_logo("sub", "1:v", inicio, "v"))
-        legenda.queimar(origem, ass, saida, cfg.pasta_fontes, filtro_logo)
+        legenda.queimar(origem, ass, saida, cfg.pasta_fontes)
         progresso("gerando a prévia")
         previa = tmp / f"{PREVIA_LEGENDA}.mp4"
         video.gerar_previa(saida, previa)
@@ -484,15 +487,23 @@ def legendar(cfg: Config, pasta: Pasta, progresso: Progresso, correcoes: list[di
         link = _gravar_previa(pasta, previa, PREVIA_LEGENDA)
     _registrar(pasta, estado, "legenda", {
         "arquivo": "legendado.mp4", "frases": len(lista), "correcoes": correcoes or [], "estilo": estilo,
-        "gancho": gancho.__dict__ if gancho else None, "cta": cta.__dict__ if cta else None, "logo": logo,
+        "gancho": textos_camadas.gancho_ajustado(gancho).__dict__ if gancho else None,
+        "cta": cta.__dict__ if cta else None, "logo": logo,
         "margem_inferior": margem_inferior, "em": time.time()})
-    textos_no_video = {nome: {"inicio": round(a, 2), "fim": round(b, 2)} for nome, (a, b) in jan.items()}
-    avisos_camadas = _avisos_camadas(pasta, estado)
+    avisos = [*avisos_compor, *_avisos_camadas(pasta, estado)]
+    if feitas:
+        nomes = ", ".join(f"{nome} ({f['id']})" for nome, f in feitas.items())
+        avisos.append(f"Gancho, CTA e logo agora são camadas: {nomes}. Para mudar, edite pelo id com "
+                      "grafico_animado (gancho e CTA, tipo frase) e camada_midia (logo), e rode compor e legendar; "
+                      "chamar legendar com o mesmo parâmetro também edita a mesma camada.")
     return {
         "previa": link,
-        **({"avisos": avisos_camadas} if avisos_camadas else {}),
+        **({"avisos": avisos} if avisos else {}),
         **({"estilo": estilo} if estilo else {}),
-        **({"textos": textos_no_video} if textos_no_video else {}),
+        **({"textos": {n: {"inicio": f["inicio"], "fim": f["fim"]} for n, f in feitas.items() if n != "logo"}}
+           if set(feitas) - {"logo"} else {}),
+        **({"camadas_dos_textos": feitas} if feitas else {}),
+        **({"frases_desviadas": desviadas} if desviadas else {}),
         "frases": [f"[{f['i']:.1f}] " + " ".join(w["p"] for w in f["palavras"]) for f in lista],
         "proximo_passo": "Rode fazer_capa e mostre ao Kali a prévia da legenda e a capa juntas (uma parada só). "
                          "Erro de palavra se corrige com correcoes, sem recortar.",

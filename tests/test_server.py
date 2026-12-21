@@ -21,9 +21,10 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.4.2"  # 0.4.2: grafico_animado e trilha constante
+            assert c.server_info.version == __version__ == "0.4.3"  # 0.4.3: camada_midia e frase no grafico_animado
             nomes = sorted(t.name for t in await c.list_tools())
-            assert nomes == ["aplicar_cor", "aplicar_efeitos", "camada_html", "camada_logo", "camada_texto",
+            assert nomes == ["aplicar_cor", "aplicar_efeitos", "camada_html", "camada_logo", "camada_midia",
+                             "camada_texto",
                              "compor", "cortar", "exportar", "fazer_capa", "grafico_animado", "legendar",
                              "listar_camadas", "remover_camada", "status", "transcrever", "tratar_audio"]
             assert "vêm SEMPRE do Kali" in mcp.instructions
@@ -36,10 +37,14 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
             assert _dados(res)["estado"] == "erro" and "c9" in _dados(res)["erro"]
             ferramentas = {t.name: t for t in await c.list_tools()}
             restaura = {n: set(ferramentas[n].input_schema["properties"]["restaurar"]["anyOf"][0]["items"]["enum"])
-                        for n in ("camada_texto", "camada_logo", "camada_html")}
+                        for n in ("camada_texto", "camada_logo", "camada_html", "camada_midia")}
             assert {"largura_max", "alinhamento", "z", "mescla", "opacidade"} <= restaura["camada_texto"]
             assert "texto" not in restaura["camada_texto"] and "cena" not in restaura["camada_html"]
             assert "mescla" not in restaura["camada_logo"] and "estatico_a_partir" in restaura["camada_html"]
+            assert {"raio", "borda", "largura", "mescla"} <= restaura["camada_midia"]
+            assert "arquivo" not in restaura["camada_midia"]
+            esquema = json.dumps(ferramentas["grafico_animado"].input_schema)
+            assert "A frase (gancho ou CTA)" in esquema and '"maxLength": 90' in esquema  # o tipo frase está no schema
             res = await c.call_tool("camada_texto", {"pasta_id": dir_pasta.name, "restaurar": ["texto"]},
                                     raise_on_error=False)
             assert res.is_error  # fora do enum: o próprio schema recusa
@@ -212,5 +217,5 @@ def test_tools_list_vai_para_o_log(ambiente, caplog):
 
     with caplog.at_level(logging.INFO, logger="editor_reels"):
         asyncio.run(listar())
-    assert any("tools/list: 16 ferramentas" in r.getMessage() and "aplicar_cor" in r.getMessage()
+    assert any("tools/list: 17 ferramentas" in r.getMessage() and "aplicar_cor" in r.getMessage()
                for r in caplog.records)

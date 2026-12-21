@@ -52,12 +52,21 @@ def test_fluxo_completo_da_sessao_2(cortado):
                           logo=True)
     assert set(r["textos"]) == {"gancho", "cta"} and "fazer_capa" in r["proximo_passo"]
     ass = (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
-    assert ",Gancho," in ass and ",CTA," in ass
+    assert ",Gancho," not in ass and ",CTA," not in ass  # PR D: gancho, CTA e logo viraram camadas
+    doc = json.loads((dir_pasta / "_editor" / "camadas.json").read_text("utf-8"))
+    assert [(c["tipo"], c.get("origem")) for c in doc["camadas"]] == [
+        ("grafico", "legendar-gancho"), ("grafico", "legendar-cta"), ("midia", "legendar-logo")]
+    assert doc["camadas"][0]["params"]["dados"] == {"texto": "Bateria no fim?", "destaque": "fim"}
+    assert r["textos"]["gancho"] == {"inicio": 0.0, "fim": 2.0} and any("agora são camadas" in a for a in r["avisos"])
+    assert sorted(_estado(dir_pasta)["etapas"]["compor"]["camadas"]) == ["c1", "c2", "c3"]
 
     # Margem alta: a legenda sobe, e no tempo do CTA volta para a margem padrão.
     r = pipeline.legendar(cfg, pasta, lambda _: None, estilo="neogen", cta=textos.Cta("Chama a NeoGen"),
                           logo=True, margem_inferior=1000)
     ass = (dir_pasta / "_editor" / "legenda.ass").read_text("utf-8")
+    doc = json.loads((dir_pasta / "_editor" / "camadas.json").read_text("utf-8"))
+    assert [c["id"] for c in doc["camadas"]] == ["c1", "c2", "c3"]  # chamar de novo edita, não duplica
+    assert r["frases_desviadas"] >= 1
     assert ",2,105,105,1000,1" in ass and "Style: NeoGenBase," in ass and ",2,105,105,560,1" in ass
     assert _estado(dir_pasta)["etapas"]["legenda"]["margem_inferior"] == 1000
     with pytest.raises(ValueError, match="posicao='base'"):
@@ -67,7 +76,7 @@ def test_fluxo_completo_da_sessao_2(cortado):
     assert len(r["candidatos"]) == 4 and r["folha_de_contato"].endswith("previa-capa-candidatos-v1.jpg")
     assert r["momento"] == max(r["candidatos"], key=lambda c: c["nitidez"])["segundo"]
     assert (dir_pasta / "capa.png").is_file() and (dir_pasta / "capa-frame.png").is_file()
-    assert _estado(dir_pasta)["capa"]["origem"] == "efeitos"
+    assert _estado(dir_pasta)["capa"]["origem"] == "compor"
 
     r = pipeline.fazer_capa(cfg, pasta, lambda _: None, momento=2.5, titulo="Bateria no fim")
     assert r["momento"] == 2.5 and (dir_pasta / "previa-capa-candidatos-v2.jpg").is_file()

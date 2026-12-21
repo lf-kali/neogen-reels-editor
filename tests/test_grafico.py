@@ -18,6 +18,7 @@ BARRAS = {"tipo": "barras", "dados": {"itens": [{"rotulo": "Tela original", "val
                                                 {"rotulo": "Película", "valor": 40}],
                                       "unidade": "R$", "destacar": "Tela original"}, "titulo": "Quanto custa"}
 LISTA = {"tipo": "lista", "dados": {"itens": ["Backup dos dados", "Diagnóstico", "Orçamento"]}}
+FRASE = {"tipo": "frase", "dados": {"texto": "Tela trincou no meio da corrida?", "destaque": "corrida"}}
 
 
 # ------------------------------------------------------------------ formato brasileiro
@@ -95,7 +96,7 @@ def test_edicao_troca_dados_inteiros_e_tipo_pede_dados():
 # ------------------------------------------------------------------ desenho
 
 
-@pytest.mark.parametrize("params", [NUMERO, BARRAS, LISTA])
+@pytest.mark.parametrize("params", [NUMERO, BARRAS, LISTA, FRASE])
 @pytest.mark.parametrize("modo, posicao", [("sobreposicao", "topo"), ("sobreposicao", "centro"), ("tela_cheia", "topo")])
 def test_painel_dentro_da_area(params, modo, posicao):
     d = grafico.desenhar(grafico.normalizar({**params, "modo": modo, "posicao": posicao}), FONTES)
@@ -128,6 +129,36 @@ def test_numero_conta_ate_o_valor_exato_e_barras_proporcionais():
     assert b[1]["largura"] == round(b[0]["largura"] * 180 / 320)
 
 
+def test_frase_quebra_encolhe_e_marca_o_destaque():
+    d = grafico.desenhar(grafico.normalizar(FRASE), FONTES)["conteudo"]
+    assert d["px"] == 96 and len(d["linhas"]) == 2
+    marcadas = [w for linha in d["linhas"] for w, dest in linha if dest]
+    assert marcadas == ["corrida?"]  # a pontuação colada não impede o destaque
+    longa = grafico.desenhar(grafico.normalizar({"tipo": "frase", "dados": {
+        "texto": "Chama no WhatsApp que a gente busca o teu celular em até 7 km", "destaque": "whatsapp"}}), FONTES)
+    c = longa["conteudo"]
+    assert 56 <= c["px"] < 96 and len(c["linhas"]) <= 3
+    for linha in c["linhas"]:
+        texto = " ".join(w for w, _ in linha)
+        assert grafico.largura(FONTES, grafico.FONTE_800, c["px"], texto) <= grafico.INTERNO_L
+    assert [w for linha in c["linhas"] for w, dest in linha if dest] == ["WhatsApp"]  # sem diferença de caixa
+    with pytest.raises(ValueError, match="não cabe em 3 linhas"):
+        grafico.desenhar(grafico.normalizar({"tipo": "frase", "dados": {"texto": ("MMMMMMMM " * 10).strip()}}),
+                         FONTES)
+
+
+@pytest.mark.parametrize("dados, erro", [
+    ({}, "precisa de dados.texto"),
+    ({"texto": "   "}, "dados.texto precisa ser um texto não vazio"),
+    ({"texto": "a" * 91}, "90"),
+    ({"texto": "Tela trincou", "destaque": "bateria"}, "destaque"),
+    ({"texto": "Tela trincou", "itens": ["x"]}, "itens"),
+])
+def test_validacao_da_frase(dados, erro):
+    with pytest.raises(ValueError, match=erro):
+        grafico.normalizar({"tipo": "frase", "dados": dados})
+
+
 def test_titulo_longo_quebra_em_duas_linhas():
     d = grafico.desenhar(grafico.normalizar({**LISTA, "titulo": "O que a NeoGen faz antes do conserto"}), FONTES)
     assert len(d["titulo"]["linhas"]) == 2
@@ -149,7 +180,7 @@ def _info(arquivo: Path) -> dict:
     return json.loads(r.stdout)
 
 
-@pytest.mark.parametrize("params", [NUMERO, BARRAS, LISTA], ids=["numero", "barras", "lista"])
+@pytest.mark.parametrize("params", [NUMERO, BARRAS, LISTA, FRASE], ids=["numero", "barras", "lista", "frase"])
 @pytest.mark.parametrize("modo", grafico.MODOS)
 def test_render_de_cada_tipo_nos_dois_modos(tmp_path, params, modo):
     p = grafico.normalizar({**params, "modo": modo, "duracao": 2.0})
