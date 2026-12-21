@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import (__version__, area, auth, camada_html, camada_logo, camada_texto, camadas, cortes, grafico,
+from . import (__version__, area, auth, camada_html, camada_logo, camada_midia, camada_texto, camadas, cortes, grafico,
                ferramentas_camadas, legenda, pastas, pipeline, textos)
 from .config import CLIMAS, Config, carregar
 from .fases import audio, efeitos
@@ -73,8 +73,9 @@ Editor de Reels da NeoGen. Fluxo:
 3. aplicar_efeitos (zoom de ênfase e B-roll de broll/; sem prévia, segue direto).
 4. tratar_audio (sem prévia, segue direto).
 5. Camadas (opcionais): elementos por cima do vídeo, guardados em _editor/camadas.json sem
-   queimar nada: camada_texto, camada_logo, camada_html (cena em SVG) e grafico_animado (número,
-   barras ou lista). Cada uma devolve o id;
+   queimar nada: camada_texto, camada_logo, camada_midia (vídeo ou foto de broll/ em janela, ou
+   PNG de marca/), camada_html (cena em SVG) e grafico_animado (número, barras, lista ou frase).
+   Cada uma devolve o id;
    para editar, mande o id e só o que muda. Posição pela grade (encaixada na área segura) ou
    {x, y} em px, respeitado à risca. z decide quem fica por cima (o maior); a legenda fica acima
    de tudo. previa=True (sempre, na camada_html) devolve previa_quadro, o PNG do quadro com todas
@@ -84,7 +85,11 @@ Editor de Reels da NeoGen. Fluxo:
    grão de filme). Mostre a prévia e espere o ok. No grafico_animado, os dados (números, preços,
    prazos, rótulos) vêm SEMPRE do Kali: nunca complete nem invente; se faltar, pergunte.
 6. legendar, com gancho, cta e logo (opcionais) -> fazer_capa -> mostre a prévia da legenda e a
-   capa juntas, numa parada só, e espere o ok. A legenda fica sempre por cima das camadas.
+   capa juntas, numa parada só, e espere o ok. A legenda fica sempre por cima das camadas e
+   desvia das caixas de camada_texto e dos painéis de gráfico. Gancho, cta e logo viram camadas
+   (grafico_animado frase no topo e no centro, camada_midia com a logo) e o legendar roda o compor
+   antes; para mudar depois, edite essas camadas pelo id (ou chame legendar de novo com o mesmo
+   parâmetro, que edita a mesma camada). B-roll em janela: use camada_midia, não aplicar_efeitos.
 7. exportar (grava 01.mp4 na pasta do Reels; a capa.png fica).
 Sempre mostre o link da prévia e espere o ok antes de seguir. Cor, efeitos, áudio,
 textos e capa são opcionais. Refazer uma etapa invalida as seguintes: se o
@@ -176,6 +181,18 @@ class ListaDados(BaseModel):
         min_length=grafico.LISTA_ITENS[0], max_length=grafico.LISTA_ITENS[1])
 
 
+class FraseDados(BaseModel):
+    model_config = {"extra": "forbid"}
+    texto: str = Field(min_length=1, max_length=grafico.MAX_FRASE, description="A frase (gancho ou CTA), até 90 caracteres")
+    destaque: str | None = Field(None, description="Uma palavra da frase, que sai em amarelo-sol")
+
+
+class BordaIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    cor: Literal[tuple(camada_texto.CORES)] = Field(description="Cor da borda (token da marca)")
+    espessura: int = Field(ge=camada_midia.ESPESSURA[0], le=camada_midia.ESPESSURA[1], description="px")
+
+
 Grade = Literal[area.GRADE]
 Mescla = Literal[tuple(camadas.MESCLAS)]
 Cor = Literal[tuple(camada_texto.CORES)]
@@ -186,6 +203,7 @@ Z = Annotated[int, Field(ge=0, le=100)]
 RestauraTexto = Literal[(*camada_texto.PADROES, *camadas.COMUNS_RESTAURAVEIS["texto"])]
 RestauraLogo = Literal[(*camada_logo.PADROES, *camadas.COMUNS_RESTAURAVEIS["logo"])]
 RestauraHtml = Literal[(*camada_html.PADROES, *camadas.COMUNS_RESTAURAVEIS["html"])]
+RestauraMidia = Literal[(*camada_midia.PADROES, *camadas.COMUNS_RESTAURAVEIS["midia"])]
 RestauraGrafico = Literal[(*grafico.PADROES, *camadas.COMUNS_RESTAURAVEIS["grafico"])]
 
 
@@ -530,7 +548,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
     async def grafico_animado(
         pasta_id: str,
         tipo: Literal[grafico.TIPOS] | None = None,
-        dados: NumeroDados | BarrasDados | ListaDados | None = None,
+        dados: NumeroDados | BarrasDados | ListaDados | FraseDados | None = None,
         inicio: Inicio | None = None,
         duracao: Annotated[float, Field(ge=grafico.DURACAO[0], le=grafico.DURACAO[1])] | None = None,
         modo: Literal[grafico.MODOS] | None = None,
@@ -544,7 +562,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         previa: bool = True,
         esperar_segundos: float = 50,
     ) -> dict:
-        """Cria (sem id) ou edita (com id) um gráfico animado por cima do vídeo: numero, barras ou lista.
+        """Cria (sem id) ou edita (com id) um gráfico animado por cima do vídeo: numero, barras, lista ou frase.
         OS DADOS VÊM SEMPRE DO KALI: nunca complete nem invente número, preço, prazo ou rótulo; se
         faltar, pergunte. Gráfico novo pede tipo, dados e inicio (segundo do vídeo montado); o fim é
         inicio + duracao (2 a 6 s, padrão 3).
@@ -555,6 +573,9 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
           horizontais crescendo em sequência, escala a partir de zero; destacar (um dos rótulos) sai
           em amarelo-sol, as outras em cimento; o valor vai na ponta, com a unidade.
         - lista: {itens: 2 a 5 textos de até 28 caracteres}, entrando um a um com marcador azul.
+        - frase: {texto (até 90), destaque? (uma palavra, em amarelo-sol)}: gancho ou CTA em Inter 800,
+          de 96 a 56 px, até 3 linhas, entrando linha a linha. Gancho: posicao topo, inicio 0; CTA:
+          posicao centro, no fim do vídeo.
         modo sobreposicao (padrão): painel na cor de fundo (grafite ou primary), 80% de opacidade,
         posicao topo (começa em y=260, padrão) ou centro; tela_cheia: cobre o quadro inteiro na cor
         de fundo durante o gráfico (o vídeo e o áudio seguem por baixo); transicao_fundo seca (padrão:
@@ -573,6 +594,47 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
             "grafico_animado", pasta_id,
             lambda pasta, prog: ferramentas_camadas.criar_grafico(cfg, pasta, prog, parcial, id, inicio, z, previa,
                                                                   restaurar),
+            esperar_segundos)
+
+    @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
+    async def camada_midia(
+        pasta_id: str,
+        arquivo: str | None = None,
+        inicio: Inicio | None = None,
+        fim: Inicio | None = None,
+        id: str | None = None,
+        inicio_no_arquivo: Annotated[float, Field(ge=0)] | None = None,
+        largura: Annotated[int, Field(ge=camada_midia.LARGURA[0], le=camada_midia.LARGURA[1])] | None = None,
+        posicao: Grade | PontoIn | None = None,
+        raio: Annotated[int, Field(ge=0, le=camada_midia.RAIO_MAX)] | None = None,
+        borda: Literal["nenhuma"] | BordaIn | None = None,
+        entrada: Literal["corte", "sobe", "carimbo", "fade"] | None = None,
+        saida: Literal["corte", "fade"] | None = None,
+        mescla: Mescla | None = None,
+        opacidade: Opacidade | None = None,
+        z: Z | None = None,
+        restaurar: list[RestauraMidia] | None = None,
+        previa: bool = False,
+        esperar_segundos: float = 50,
+    ) -> dict:
+        """Cria (sem id) ou edita (com id) um vídeo ou foto em janela por cima do vídeo (substitui o
+        B-roll em janela do aplicar_efeitos), desenhado no compor. Camada nova pede arquivo, inicio e fim.
+        arquivo: nome em broll/ (vídeo, ou foto PNG/JPG) ou "marca/<arquivo>.png" (ex.:
+        "marca/neogen-logo-horizontal-branco.png"). Mídia de broll/ recebe a mesma cor e o mesmo LUT do
+        vídeo (se a cor rodou) e a foto ganha um zoom lento; PNG de marca/ nunca é alterado (sem cor,
+        sem zoom, mescla sempre normal). O áudio da mídia é ignorado. inicio_no_arquivo (vídeo): de que
+        segundo do arquivo começa. largura em px (padrão 720; a altura segue a proporção do arquivo, até 1920).
+        posicao: grade (padrão topo) encaixada na área segura, ou {x, y} em px, respeitado à risca.
+        raio dos cantos em px (padrão 24; 0 = reto). borda: "nenhuma" (padrão) ou {cor, espessura}.
+        entrada fade (padrão), sobe, carimbo ou corte; saida fade (padrão) ou corte. mescla, opacidade, z (padrão 15).
+        restaurar: campos que voltam ao padrão na edição. previa=True devolve previa_quadro.
+        Não invalida nenhuma etapa: depois rode compor."""
+        parcial = _parcial(arquivo=arquivo, inicio_no_arquivo=inicio_no_arquivo, largura=largura, posicao=posicao,
+                           raio=raio, borda=borda, entrada=entrada, saida=saida)
+        return await iniciar_e_esperar(
+            "camada_midia", pasta_id,
+            lambda pasta, prog: ferramentas_camadas.criar_midia(cfg, pasta, prog, parcial, id, inicio, fim, z,
+                                                                mescla, opacidade, previa, restaurar),
             esperar_segundos)
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})
@@ -612,16 +674,19 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         - classico: Inter SemiBold 62, branco, contorno preto e sombra, sem destaque nem animação.
         - impacto: Inter Black 88 em maiúsculas, até 2 palavras por vez, palavra falada em amarelo, pop.
         maiusculas e destacar_palavra, quando passados, valem por cima do estilo.
-        gancho: {texto, destaque (uma palavra, em amarelo-sol), duracao (padrão 3 s)}: no alto,
-        no começo, entra com pop e sai com fade. cta: {texto, inicio (padrão: os últimos 3 s)}:
-        mesmo estilo, no meio do quadro, até o fim; só texto. logo=True põe a logo branca
-        embaixo do CTA, com fade (pede cta). gancho, cta e logo são opcionais: o CTA nem sempre
-        aparece. A legenda nunca cai em cima do gancho nem do CTA.
+        gancho, cta e logo viram camadas, criadas ou atualizadas aqui, e o compor roda antes da
+        legenda: gancho {texto (até 90), destaque (uma palavra, em amarelo-sol), duracao (padrão
+        3 s; 2 a 6)} vira grafico_animado frase no topo, a partir do início; cta {texto, inicio
+        (padrão: os últimos 3 s)} vira grafico_animado frase no centro, por até 6 s; logo=True vira
+        camada_midia com a logo branca de marca/ embaixo do CTA, com fade, até o fim (pede cta).
+        Chamar de novo com o mesmo parâmetro edita a mesma camada; sem o parâmetro, nada é apagado
+        (para tirar, remover_camada). A legenda desvia das caixas de camada_texto e dos painéis de
+        gráfico: a frase que cairia em cima de um vai para a base (560) e, se a base estiver
+        ocupada, logo acima dele.
         margem_inferior (px, de 180 a 1300; só com posicao="base"): distância da legenda até a
         base do quadro (MarginV). O padrão é 560 px; anúncio da Meta usa 712 (acima dos botões
         do Instagram); abaixo disso a legenda entra na faixa dos botões. Sem CTA, vale no vídeo
-        todo; com margem acima de 712, as frases que caem no tempo do gancho ou do CTA voltam
-        para 560, embaixo deles.
+        todo; com margem alta, as frases que cruzam um texto ou gráfico voltam para 560.
         Depois rode fazer_capa e mostre a prévia e a capa juntas."""
         corr = [c.model_dump() for c in (correcoes or [])]
         g = textos.Gancho(**gancho.model_dump()) if gancho else None

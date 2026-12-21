@@ -29,7 +29,8 @@ TIPOS = ("texto", "logo", "midia", "html", "grafico")
 Z_PADRAO = {"html": 10, "midia": 15, "grafico": 20, "texto": 30, "logo": 40}
 # Campos comuns que cada ferramenta deixa voltar ao padrão com restaurar (a logo é sempre mescla normal).
 COMUNS_RESTAURAVEIS = {"texto": ("z", "mescla", "opacidade"), "logo": ("z", "opacidade"),
-                       "html": ("z", "mescla", "opacidade"), "grafico": ("z",)}
+                       "html": ("z", "mescla", "opacidade"), "grafico": ("z",),
+                       "midia": ("z", "mescla", "opacidade")}
 # Resumo de uma linha dos params, para os tipos que não têm um campo de texto óbvio (o módulo do tipo registra).
 RESUMOS: dict = {}
 # Nomes do CSS (mix-blend-mode) -> all_mode do filtro blend do ffmpeg.
@@ -130,6 +131,8 @@ def montar(doc: dict, tipo: str, inicio: float, fim: float, params: dict, cid: s
     validar(camada)
     if cid is not None and atual.get("render"):
         camada["render"] = atual["render"]  # o hash decide se o render ainda vale
+    if cid is not None and atual.get("origem"):
+        camada["origem"] = atual["origem"]  # camada criada pelo legendar (gancho, cta, logo): continua dele
     return camada
 
 

@@ -6,6 +6,8 @@ Três jeitos de entrar:
 - webm (camada_html e as do motor HTML): WebM VP9 com transparência, lido com o decodificador
   libvpx-vp9 (o nativo descarta a transparência). Camada estática segura o último quadro com tpad.
 - imagem (camada_logo): PNG em loop, com entrada e saída feitas no ffmpeg.
+- midia (camada_midia, PR D): vídeo ou foto de broll/ (ou PNG de marca/) escalado, com a cor do vídeo, borda e
+  cantos arredondados (a máscara é uma segunda entrada, um PNG em loop) e as entradas e saídas da logo.
 - texto (camada_texto): .ass queimado pelo libass. Com mescla normal, direto no vídeo. Com as outras
   mesclas, o libass desenha duas vezes sobre preto (cor e máscara em branco) e as duas viram uma camada
   com transparência (alphamerge + unpremultiply), porque o libass não grava transparência.
@@ -28,14 +30,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .. import camada_logo, camadas, motor_html, video
+from .. import camada_logo, camada_midia, camadas, motor_html, video
 from ..pastas import SUB_EDITOR, Pasta
 
 GRAO_MAX = 15
 # Prazo para os renders de um compor inteiro (cada camada já tem os 300 s do motor): o worker de
 # trabalhos é um só. As camadas prontas ficam em cache e o próximo compor continua de onde parou.
 RENDER_TOTAL_S = 600.0
-TIPOS_ENTRADA = ("webm", "imagem", "texto")
+TIPOS_ENTRADA = ("webm", "imagem", "texto", "midia")
 INVERTIDOS = ("dodge", "burn")  # modos do blend que pedem a camada como primeira entrada
 
 
@@ -46,8 +48,9 @@ class Entrada:
     duracao_arquivo: float = 0.0  # segundos de vídeo no WebM
     estatico: bool = False
     tipo: str = "webm"
-    mascara: Path | None = None  # .ass em branco do texto (mescla que não é normal)
-    geometria: tuple[int, int, int, int] | None = None  # imagem: x, y, largura, altura
+    mascara: Path | None = None  # .ass em branco do texto (mescla que não é normal); PNG dos cantos da mídia
+    geometria: tuple[int, int, int, int] | None = None  # imagem e mídia: x, y, largura, altura
+    midia: dict | None = None  # mídia: origem (largura e altura do arquivo), ganhos e lut da cor
 
 
 def _num(x: float) -> str:
@@ -66,6 +69,8 @@ def validar_mesclas(lista: list[dict]) -> None:
                              f"Use um destes: {', '.join(camadas.MESCLAS)}.")
         if c["tipo"] == "logo" and m != "normal":
             raise ValueError(f"Camada {c['id']}: a logo usa sempre mescla normal (regra da marca).")
+        if c["tipo"] == "midia" and camada_midia.eh_marca(c["params"]) and m != "normal":
+            raise ValueError(f"Camada {c['id']}: arquivo de marca/ usa sempre mescla normal (regra da marca).")
 
 
 def args_entrada(e: Entrada) -> list[str]:
@@ -73,7 +78,16 @@ def args_entrada(e: Entrada) -> list[str]:
         return ["-c:v", "libvpx-vp9", "-i", str(e.arquivo.resolve())]
     if e.tipo == "imagem":
         return camada_logo.args_entrada(e.arquivo.resolve(), e.camada)
+    if e.tipo == "midia":
+        return camada_midia.args_entrada(e.arquivo.resolve(), e.camada, e.mascara.resolve() if e.mascara else None)
     return []
+
+
+def entradas_usadas(e: Entrada) -> int:
+    """Quantas entradas (-i) do ffmpeg a camada ocupa."""
+    if e.tipo == "texto":
+        return 0
+    return 2 if e.tipo == "midia" and e.mascara is not None else 1
 
 
 # ------------------------------------------------------------------ camada com transparência
@@ -98,7 +112,12 @@ def _cadeia_webm(k: int, e: Entrada, fim: float, do_zero: bool) -> str:
 
 def _cadeia_imagem(k: int, e: Entrada, do_zero: bool) -> str:
     x, y, w, h = e.geometria
-    cadeia = camada_logo.cadeia(k, e.camada, w, h)
+    if e.tipo == "midia":
+        m = e.midia
+        cadeia = camada_midia.cadeia(k, e.camada, m["origem"], m.get("ganhos"), m.get("lut"),
+                                     k + 1 if e.mascara is not None else None)
+    else:
+        cadeia = camada_logo.cadeia(k, e.camada, w, h)
     if do_zero:
         # Mesclagem: a imagem vira um quadro inteiro (transparente fora dela), a partir do segundo 0.
         cadeia = cadeia.replace(f"setpts=PTS-STARTPTS+{e.camada['inicio']:.3f}/TB", "setpts=PTS-STARTPTS")
@@ -127,7 +146,7 @@ def _passo_normal(atual: str, k: int, e: Entrada, fim: float, fontes: str, proxi
     janela = f"enable='between(t,{_num(c['inicio'])},{_num(fim)})'"
     if e.tipo == "texto":
         return [f"[{atual}]ass=filename={e.arquivo.name}:fontsdir={fontes}[{proximo}]"]
-    if e.tipo == "imagem":
+    if e.tipo in ("imagem", "midia"):
         x, y = camada_logo.posicao_overlay(c, *e.geometria)
         return [_cadeia_imagem(k, e, False),
                 f"[{atual}][c{k}]overlay=x={x}:y={y}:{janela}:eof_action=pass:format=auto[{proximo}]"]
@@ -139,7 +158,7 @@ def _passo_mescla(atual: str, k: int, e: Entrada, fim: float, fontes: str, proxi
     c = e.camada
     if e.tipo == "texto":
         camada = _cadeia_texto(k, e, fontes)
-    elif e.tipo == "imagem":
+    elif e.tipo in ("imagem", "midia"):
         camada = _cadeia_imagem(k, e, True)
     else:
         camada = _cadeia_webm(k, e, fim, True)
@@ -180,9 +199,8 @@ def filtro(entradas: list[Entrada], duracao_base: float, grao: int = 0, fontes: 
         passos.append(f"[0:v]setpts=PTS-STARTPTS+{_num(deslocar_base)}/TB[b0]")
         atual = "b0"
     for i, e in enumerate(entradas, 1):
-        if e.tipo != "texto":
-            k += 1
-        indice = k if e.tipo != "texto" else 1000 + i  # texto não tem entrada; o índice só nomeia os rótulos
+        indice = k + 1 if e.tipo != "texto" else 1000 + i  # texto não tem entrada; o índice só nomeia os rótulos
+        k += entradas_usadas(e)
         fim = min(e.camada["fim"], duracao_base)
         proximo = f"b{i}"
         passo = _passo_mescla if _mescla(e.camada) != "normal" else _passo_normal
@@ -198,9 +216,11 @@ def filtro(entradas: list[Entrada], duracao_base: float, grao: int = 0, fontes: 
 
 
 def _pasta_de_trabalho(entradas: list[Entrada], padrao: Path) -> Path:
+    # O libass (.ass do texto) e o lut3d (LUT da mídia) acham os arquivos pelo nome, na pasta do ffmpeg.
     textos = {e.arquivo.parent for e in entradas if e.tipo == "texto"}
+    textos |= {Path(e.midia["lut"]).parent for e in entradas if e.tipo == "midia" and e.midia.get("lut")}
     if len(textos) > 1:
-        raise ValueError("Os .ass das camadas de texto precisam estar na mesma pasta.")
+        raise ValueError("Os .ass das camadas de texto e o LUT da mídia precisam estar na mesma pasta.")
     return textos.pop() if textos else padrao
 
 

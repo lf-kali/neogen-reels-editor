@@ -157,7 +157,9 @@ def test_validacoes():
     with pytest.raises(ValueError, match="coberturas que se sobrepõem"):
         efeitos.validar([], [Cobertura("a.mp4", 0, 1, 2), Cobertura("f.jpg", 0, 2, 2)], 10, em_broll)
     avisos = efeitos.validar([Zoom(1, 2)], [Cobertura("a.mp4", 0, 0.5, 2)], 10, em_broll)
-    assert "embaixo de um B-roll" in avisos[0]
+    assert "embaixo de um B-roll" in avisos[0] and len(avisos) == 1
+    janela = efeitos.validar([], [Cobertura("f.jpg", 0, 1, 2, "janela")], 10, em_broll)
+    assert any("use a camada_midia" in a for a in janela)  # PR D: a janela funciona, mas avisa
 
 
 def test_trecho_alem_do_fim_do_arquivo(tmp_path):

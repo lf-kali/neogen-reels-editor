@@ -98,6 +98,11 @@ def validar(zooms: list[Zoom], coberturas: list[Cobertura], duracao: float, em_b
     for z in zooms:
         if any(c.modo == "tela_cheia" and z.inicio < c.fim and c.inicio < z.fim for c in coberturas):
             avisos.append(f"O zoom de {z.inicio:.2f} s fica embaixo de um B-roll em tela cheia e quase não aparece.")
+    if any(c.modo == "janela" for c in coberturas):
+        # PR D (0.4.3): a janela segue funcionando, mas a camada_midia faz o mesmo com posição, tamanho, cantos,
+        # borda e entrada editáveis, e sem refazer os efeitos.
+        avisos.append("O B-roll em janela vai sair do aplicar_efeitos: use a camada_midia (mesma cor, com posição, "
+                      "tamanho, cantos, borda e entrada editáveis) e depois o compor.")
     return avisos
 
 
