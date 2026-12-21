@@ -132,7 +132,7 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 ### 5.3 Ainda vai ser feito
 
 - **PR C (0.4.2), em revisão:** `grafico_animado` e `tratar_audio` com `modo_trilha="constante"`. Ver a seção 5.4.
-- **PR D (0.4.3), em revisão:** `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela. Ver a seção 5.5.
+- **PR D (0.4.3), no ar (revisão `editor-reels-00022-chg`, 21/12/2026):** `camada_midia` e a migração de gancho, CTA, logo e B-roll em janela. Ver a seção 5.5.
 - **Metas que faltam medir:**
   - **Desempenho no Cloud Run:** `compor` de um Reels de 30 s com 4 camadas em menos de 60 s. A meta de texto de 3 s em menos de 5 s muda de sentido, porque o texto não passa mais pelo Chromium: vira o custo do texto dentro do `compor`. Precisa da `camada_texto` (PR B) e de uma pasta de teste no Drive.
   - **Áudio constante:** ±0,3 LUFS da referência. Medido no PC no PR C: -14,7 LUFS contra -14,6 do `mixar.py` (dentro da margem).
