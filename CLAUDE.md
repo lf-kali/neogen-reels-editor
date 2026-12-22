@@ -118,4 +118,10 @@ Paradas obrigatórias para o Kali aprovar: depois dos cortes, depois da cor e, n
   - Baixo: sem fábrica de cliente (`paralela()` devolve `None`), a renovação da trava divide o cliente do Drive com o trabalho (httplib2 não é thread-safe). Hoje o `DRIVE_MODO=usuario` sempre tem fábrica.
   - Baixo: `pastas.ERROS_CONEXAO` não cobre `httplib2.error.ServerNotFoundError` nem `socket.gaierror` (DNS caído não reconecta).
   - Baixo (PC, `scripts/rodar-local.sh env`): espaço ou `\r` nas pontas de um segredo passa pela validação; as 3 variáveis copiadas do Cloud Run (`EMAILS_PERMITIDOS`, `GOOGLE_CLIENT_ID`, `TRILHAS_PASTA_ID`) não passam pela validação dos segredos.
+- Backlog (22/12/2026), achados baixos da revisão do firewall do PC (`feat/isolar-rede`, `docs/rodar-no-pc.md`):
+  - `ligar` e `reiniciar` só avisam quando o `editor-reels-isolado.service` está inativo (ex.: depois do `nft delete table` de diagnóstico) e sobem o container sem isolamento; a falha fechada vale só no boot. Ideia: abortar, com opção para forçar.
+  - O doc diz que o `estado` avisa, mas ele só imprime o status do serviço.
+  - Se o `unshare -rn` falhar (userns restrito pelo AppArmor), o `isolar` diz que o `.nft` tem erro.
+  - `Wants=network-pre.target` sem `Before=` na unit não ordena nada.
+  - O `testar-rede` só sonda TCP em IPv4 (sem UDP, ICMP e IPv6).
 - Legenda (casos raros, baixa prioridade): texto que termina numa palavra de ligação sozinha depois de pausa, com a linha anterior também terminando em ligação, sai "numa dos" | "as"; uma palavra que abre frase fica sozinha quando a frase seguinte já tem 5 palavras ("Pronto." | "E" | "agora vamos trocar a tela."); frase de uma palavra com menos de 0,3 s pode encostar no início da seguinte. No impacto (Inter Black 88, maiúsculas), uma palavra única muito longa passa da largura útil de ~870 px ("ELETRODOMÉSTICOS" ~951 px, já invade os 65 px laterais da Meta); a legenda não reduz o tamanho sozinha (a Space Grotesk 96 tinha o mesmo problema).

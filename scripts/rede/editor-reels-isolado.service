@@ -1,0 +1,22 @@
+[Unit]
+Description=Isola o container do Editor de Reels do PC e da rede local (nftables)
+Documentation=file:///etc/editor-reels/editor-isolado.nft
+# Antes do Docker, e exigido por ele (RequiredBy abaixo): se a regra não carregar, o Docker não
+# sobe e o container (restart: unless-stopped) não roda sem isolamento. Falha fechada.
+# Por isso parar ou reiniciar este serviço para ou reinicia o Docker junto: para trocar a regra,
+# use reload (atômico), que é o que o "scripts/rodar-local.sh isolar" faz.
+# Depois do nftables.service: se um dia ele for ligado, o "flush ruleset" dele não apaga esta tabela.
+After=nftables.service
+Before=docker.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/editor-reels/editor-isolado.nft
+ExecReload=/usr/sbin/nft -f /etc/editor-reels/editor-isolado.nft
+ExecStop=-/usr/sbin/nft delete table inet editor_isolado
+
+[Install]
+WantedBy=multi-user.target
+RequiredBy=docker.service

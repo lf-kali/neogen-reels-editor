@@ -14,6 +14,8 @@ A mesma imagem do Cloud Run rodando no PC do Kali, com mais CPU e memória, publ
 | Logs | `scripts/rodar-local.sh logs` |
 | Estado (container, saúde, Funnel) | `scripts/rodar-local.sh estado` |
 | Regerar o `.env.pc` (segredo novo no Secret Manager) | `scripts/rodar-local.sh env` e depois `scripts/rodar-local.sh reiniciar` |
+| Instalar ou atualizar o firewall do editor (pede sudo) | `scripts/rodar-local.sh isolar` |
+| Conferir o que o container alcança | `scripts/rodar-local.sh testar-rede` |
 
 O container tem `restart: unless-stopped`: volta sozinho depois de reiniciar o PC, a não ser que tenha sido desligado com `desligar`. O Funnel foi ligado com `--bg` e também sobrevive ao reinício.
 
@@ -35,6 +37,22 @@ Imagem nova (depois de um merge): `docker build -t editor-reels:local .` e `scri
 
 O URI `https://neogen-thinkpad-t14s-gen-2i.tailc92c83.ts.net/auth/callback` precisa estar nos URIs de redirecionamento autorizados do cliente OAuth web (Console do GCP, projeto `neogen-editor-reels`, APIs e serviços → Credenciais). O estado do login fica em `~/.local/share/editor-reels/auth`, separado do bucket do Cloud Run: cada servidor pede o próprio login no app, com a mesma `JWT_CHAVE`.
 
+## Firewall do editor
+
+O container fica na rede `br-editor` (nome fixo no `docker-compose.local.yml`). Uma tabela própria do nftables (`inet editor_isolado`, em `scripts/rede/editor-isolado.nft`) bloqueia as conexões que o container abre para:
+
+- o próprio PC, em qualquer endereço (nginx, ssh, rpcbind, Tailscale e o resto);
+- a rede de casa (roteador e outros aparelhos), o Tailscale (`100.64.0.0/10` e `fd7a:115c:a1e0::/48`), as redes do Docker, o link-local e o multicast.
+
+A internet segue liberada (Drive e Google), e as respostas para o PC também: o Funnel entra porque quem abre a conexão é o PC. A tabela não mexe no ufw nem nas regras do Docker.
+
+- `scripts/rodar-local.sh isolar` confere a sintaxe da tabela, copia para `/etc/editor-reels/` (cópia do root: o arquivo do repositório é editável sem sudo) e instala o `editor-reels-isolado.service`, que carrega a tabela no boot antes do Docker. Mudou o `.nft`? Rode `isolar` de novo: ele troca a tabela com `reload`, sem janela aberta.
+- Falha fechada: o Docker exige o serviço (`RequiredBy=docker.service`). Se a tabela não carregar no boot, o Docker não sobe (nem o editor, nem os outros containers do PC). Pelo mesmo motivo, `systemctl stop` ou `restart` no serviço para ou reinicia o Docker junto.
+- `scripts/rodar-local.sh testar-rede` tenta, de dentro do container, o nginx, o ssh e o rpcbind do PC, o PC pelo IP de casa, pela rede padrão do Docker e pelo Tailscale, o roteador e o link-local (todos têm que falhar), e o Drive (tem que conectar). Sai com erro se algo estiver fora do esperado. O ssh e o rpcbind já são barrados pelo ufw; quem prova a tabela são as sondas da porta 80.
+- `ligar`, `reiniciar` e `estado` avisam quando o firewall não está ativo.
+- Tirar o firewall por um instante (só para diagnóstico, sem parar o Docker): `sudo nft delete table inet editor_isolado`. Para voltar: `sudo systemctl reload editor-reels-isolado`.
+- DNS: o resolvedor do Docker no container consulta pelo `127.0.0.53` do PC (systemd-resolved), fora da tabela. Se um dia o PC passar a usar um DNS na rede de casa direto no `/etc/resolv.conf` (sem o systemd-resolved), o DNS do container cai e o `testar-rede` acusa no Drive.
+
 ## Se o PC suspender
 
 - A tampa só bloqueia a tela (`HandleLidSwitch=lock`) e o GNOME não suspende por inatividade.
@@ -43,6 +61,6 @@ O URI `https://neogen-thinkpad-t14s-gen-2i.tailc92c83.ts.net/auth/callback` prec
 
 ## Cuidados
 
-- Não use o Cloud Run e o PC na mesma pasta ao mesmo tempo: os dois gravam o mesmo `_editor/` no Drive.
+- Não use o Cloud Run e o PC na mesma pasta ao mesmo tempo: os dois gravam o mesmo `_editor/` no Drive. Desde a 0.4.4 a trava por pasta recusa o segundo editor, mas ela não é atômica (dois começos no mesmo segundo passam os dois).
 - O container roda como o usuário `app` (uid 1000), sem capacidades (`cap_drop: ALL`), com `no-new-privileges` e com uma montagem só (a pasta de login). O Chromium das camadas segue com `--no-sandbox` (risco aceito no Cloud Run); a rede dele continua bloqueada pela rota do motor.
-- Risco novo em relação ao Cloud Run: o container alcança os serviços do PC que escutam em `0.0.0.0` pelo gateway do Docker (hoje: ssh na 22, nginx na 80 e rpcbind na 111). A rede do Chromium é bloqueada, mas o Python e o ffmpeg não.
+- Sem o firewall do editor, o container alcança o nginx do PC (porta 80, pelo gateway do Docker e pelo IP de casa), o roteador e a rede de casa, e os aparelhos do Tailscale sairiam como se fossem do PC. O ufw já barra o ssh (22) e o rpcbind (111). A rede do Chromium é bloqueada pelo motor, mas o Python e o ffmpeg dependem do firewall.

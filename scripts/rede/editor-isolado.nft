@@ -1,0 +1,51 @@
+#!/usr/sbin/nft -f
+# Isola o container do Editor de Reels (rede br-editor do docker-compose.local.yml) do PC e da
+# rede local. Tabela própria: não mexe no ufw nem nas regras do Docker, que seguem valendo.
+# Instalada por "scripts/rodar-local.sh isolar" em /etc/editor-reels/ (cópia do root) e carregada
+# no boot pelo editor-reels-isolado.service, antes do Docker.
+#
+# O que fica bloqueado para conexões que o container abre:
+#   - o próprio PC, em qualquer endereço (nginx, ssh, rpcbind, Tailscale, outras portas);
+#   - rede de casa, Tailscale (100.64/10 e fd7a:115c:a1e0::/48), redes do Docker, link-local
+#     (169.254.169.254), multicast e afins.
+# O que segue liberado: internet (Drive, Google) e as respostas das conexões que o PC abre para o
+# container (o Funnel entra por 127.0.0.1:8090 e o PC conecta no container).
+# O DNS do container (127.0.0.11) é atendido pelo Docker dentro do próprio container e não passa
+# por aqui.
+
+# Recria a tabela do zero a cada carga (o "add" garante que o "delete" sempre acha a tabela).
+add table inet editor_isolado
+delete table inet editor_isolado
+
+table inet editor_isolado {
+	set internas4 {
+		type ipv4_addr
+		flags interval
+		elements = {
+			0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+			172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15,
+			224.0.0.0/4, 240.0.0.0/4
+		}
+	}
+
+	set internas6 {
+		type ipv6_addr
+		flags interval
+		elements = { ::/127, ::ffff:0:0/96, fc00::/7, fe80::/10, ff00::/8 }
+	}
+
+	# Pacotes do container para o próprio PC: só respostas.
+	chain entrada {
+		type filter hook input priority filter - 10; policy accept;
+		iifname "br-editor" ct state established,related accept
+		iifname "br-editor" counter drop
+	}
+
+	# Pacotes do container que o PC encaminharia para fora: internet sim, redes internas não.
+	chain passagem {
+		type filter hook forward priority filter - 10; policy accept;
+		iifname "br-editor" ct state established,related accept
+		iifname "br-editor" ip daddr @internas4 counter drop
+		iifname "br-editor" ip6 daddr @internas6 counter drop
+	}
+}
