@@ -1,0 +1,36 @@
+# Editor de Reels rodando no PC do Kali, publicado pelo Tailscale Funnel.
+# Ligar, desligar e ver logs: scripts/rodar-local.sh (detalhes em docs/rodar-no-pc.md).
+# O Cloud Run continua no ar como reserva; não use os dois na mesma pasta ao mesmo tempo.
+name: editor-reels-local
+
+services:
+  editor:
+    image: editor-reels:local
+    container_name: editor-reels-local
+    restart: unless-stopped
+    env_file: .env.pc
+    environment:
+      FASTMCP_HOME: /dados-auth
+    # Só no localhost: quem publica para fora é o Funnel (porta 443 -> 127.0.0.1:8090).
+    ports:
+      - "127.0.0.1:8090:8080"
+    # Usuário app da imagem (uid 1000), sem capacidades extras.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    cpus: 6
+    mem_limit: 12g
+    memswap_limit: 12g
+    pids_limit: 1024
+    # Pasta de trabalho em memória, como o /tmp do Cloud Run (conta dentro dos 12 GB).
+    tmpfs:
+      - /tmp:size=6g,mode=1777
+    # A única montagem do PC: o estado do login (fora do repositório).
+    volumes:
+      - ${EDITOR_AUTH_DIR:?defina EDITOR_AUTH_DIR}:/dados-auth
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
