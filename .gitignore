@@ -8,3 +8,5 @@ client_secret*.json
 token*.json
 resultados-testes/
 docs/
+.env.pc
+.env.pc.*
