@@ -168,6 +168,14 @@ O pedido diz para seguir o padrão do código quando os dois discordarem, e anot
 - **`aplicar_efeitos`:** o modo `janela` continua funcionando e avisa para usar a `camada_midia`.
 - **Fora do pedido, para depois:** `textos.mesclar`, `textos.eventos`, `textos.filtro_logo` e o parâmetro `logo` de `legenda.queimar` não são mais usados pelo `legendar` (ficam com os testes deles até a remoção ser decidida).
 
+### 5.6 Achados do teste da 0.4.3 (0.4.4)
+
+- Diagnóstico pelos logs e métricas do Cloud Run (teste real entre 13h13 e 14h25): os 429 vêm do proxy do Cloud Run com a CPU saturada (87–89%), não do servidor; o compor de 18 camadas com grão morreu por falta de memória (a memória sobe sem parar durante o render); o Broken pipe não teve a causa raiz confirmada.
+- Decisões do Kali (21/12/2026): migrar o editor para o PC (Tailscale Funnel, PR #16), com o Cloud Run de reserva; trilha do modo constante limitada a 10 dB abaixo da voz (a descrição prometia isso, o código seguia o `mixar.py`, que só dá 10 dB quando a música tem partes baixas); trava por pasta, para o Cloud Run e o PC não trabalharem na mesma pasta ao mesmo tempo.
+- Feito: mensagem do ffmpeg com código de saída ou sinal; Drive com novas tentativas, cliente recriado na queda e um cliente por trabalho; troca da thread de trabalho numa queda de conexão; trava por pasta (`trava.py`).
+- No ar: revisão `editor-reels-00023-cq2` (22/12/2026), PR #17. Os achados médio e baixos das revisões foram para o backlog no CLAUDE.md.
+- Ficou para depois: limitar threads do ffmpeg ou 4 vCPU (só se o Cloud Run voltar a ser o principal), medir a memória do compor com muitas camadas na imagem com `--memory 4g`, os `POST /mcp` que ficam abertos 3600 s.
+
 ## 6. Decisões pendentes do Kali
 
 Nenhuma. O render do gráfico passa dos 15 s da meta no Cloud Run (estimativa: ~17 s para 3 s de gráfico e ~27 s para 6 s); o Kali aceitou assim no PR C e pôs no backlog o render em 2 abas do Chromium (20/12/2026, registrado no CLAUDE.md). As outras perguntas do PR C foram respondidas na seção 5.4.

@@ -21,7 +21,7 @@ def test_ferramentas_e_fluxo_pelo_mcp(ambiente):
 
     async def rodar():
         async with Client(mcp) as c:
-            assert c.server_info.version == __version__ == "0.4.3"  # 0.4.3: camada_midia e frase no grafico_animado
+            assert c.server_info.version == __version__ == "0.4.4"  # 0.4.4: achados do teste da 0.4.3
             nomes = sorted(t.name for t in await c.list_tools())
             assert nomes == ["aplicar_cor", "aplicar_efeitos", "camada_html", "camada_logo", "camada_midia",
                              "camada_texto",

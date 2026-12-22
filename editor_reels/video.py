@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,24 @@ def rodar(args: list[str], cwd: Path | None = None) -> None:
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args]
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if r.returncode != 0:
-        raise ErroVideo(f"FFmpeg falhou: {r.stderr.strip()[-800:]}")
+        raise ErroVideo(falha("FFmpeg", r.returncode, r.stderr))
+
+
+def falha(programa: str, codigo: int, stderr: str | None) -> str:
+    """Mensagem de um processo que terminou mal: código de saída ou sinal, e o fim do stderr.
+    Um processo morto à força (SIGKILL, em geral por falta de memória) não escreve nada no stderr."""
+    if codigo < 0:
+        try:
+            nome = signal.Signals(-codigo).name
+        except ValueError:
+            nome = f"sinal {-codigo}"
+        causa = " (provável falta de memória: o sistema mata o processo que mais usa)" \
+            if -codigo == signal.SIGKILL else ""
+        msg = f"{programa} falhou: foi interrompido por {nome}{causa}."
+    else:
+        msg = f"{programa} falhou (código de saída {codigo})."
+    fim = (stderr or "").strip()[-800:]
+    return f"{msg} {fim}" if fim else f"{msg} Não escreveu nenhuma mensagem de erro."
 
 
 @dataclass
