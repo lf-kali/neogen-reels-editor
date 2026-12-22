@@ -42,6 +42,9 @@ VOZ_LUFS = -15.0
 # Constantes do mixar.py (mixagem padrão dos vídeos de motion, aprovada em dez/2026).
 ACHATAR = "dynaudnorm=f=100:g=7:p=0.95:m=40:r=0.3"
 FADE_CONSTANTE = 0.7
+# No modo constante a trilha fica no meio entre o pico e o mínimo dela, mas nunca a menos de 10 dB
+# abaixo da voz: numa música alta do começo ao fim, o meio cai quase na altura da voz (21/12/2026).
+DISTANCIA_VOZ_DB = 10.0
 LIMITE_CONSTANTE = 0.85
 
 
@@ -133,8 +136,9 @@ def duracao_audio(arquivo: Path) -> float:
         raise video.ErroVideo(f"Não consegui ler a duração de {arquivo.name}.") from e
 
 
-def _trilha_plana(musica: Path, tmp: Path, duracao: float, inicio: float) -> tuple[Path, dict]:
-    """Recorta o trecho da trilha (repetindo, se for curta), acha o alvo e achata a dinâmica."""
+def _trilha_plana(musica: Path, tmp: Path, duracao: float, inicio: float, teto: float) -> tuple[Path, dict]:
+    """Recorta o trecho da trilha (repetindo, se for curta), acha o alvo e achata a dinâmica.
+    O alvo é o meio entre o pico e o mínimo do trecho, limitado a `teto` (LUFS)."""
     dur_musica = duracao_audio(musica)
     if inicio >= dur_musica:
         raise ValueError(f"inicio_trilha ({inicio:g} s) passa do fim da música ({dur_musica:.1f} s).")
@@ -146,13 +150,14 @@ def _trilha_plana(musica: Path, tmp: Path, duracao: float, inicio: float) -> tup
     if not m:
         raise ValueError("A trilha está muda nesse trecho: não dá para achar o volume dela.")
     pico, minimo = max(m), min(m)
-    alvo = (pico + minimo) / 2
+    meio = (pico + minimo) / 2
+    alvo = min(meio, teto)
     video.rodar(["-i", str(trecho), "-af", ACHATAR, str(plana)])
     depois = momentaneo(plana, tmp)
     if not depois:
         raise ValueError("A trilha ficou muda depois de achatada: não dá para achar o volume dela.")
     ganho = alvo - statistics.median(depois)
-    return plana, {"pico": pico, "minimo": minimo, "alvo": alvo, "ganho": ganho}
+    return plana, {"pico": pico, "minimo": minimo, "meio": meio, "alvo": alvo, "ganho": ganho}
 
 
 def _filtro_constante(duracao: float, ganho_voz: float, ganho_trilha: float) -> str:
@@ -169,7 +174,7 @@ def _filtro_constante(duracao: float, ganho_voz: float, ganho_trilha: float) -> 
 def _mixar_constante(origem: Path, voz: Path, musica: Path, destino: Path, tmp: Path,
                      voz_lufs: float, inicio_trilha: float) -> dict:
     duracao = video.sondar(origem).duracao
-    plana, trilha = _trilha_plana(musica, tmp, duracao, inicio_trilha)
+    plana, trilha = _trilha_plana(musica, tmp, duracao, inicio_trilha, voz_lufs - DISTANCIA_VOZ_DB)
     voz_i, _ = integrado(voz)
     # Voz muda (ou quase): não amplifica o ruído, igual ao modo abaixar.
     ganho_voz = voz_lufs - voz_i if math.isfinite(voz_i) and voz_i >= -70 else 0.0
@@ -185,7 +190,9 @@ def _mixar_constante(origem: Path, voz: Path, musica: Path, destino: Path, tmp: 
         "inicio_trilha": inicio_trilha,
         "trilha_pico_lufs": round(trilha["pico"], 1),
         "trilha_minimo_lufs": round(trilha["minimo"], 1),
+        "trilha_meio_lufs": round(trilha["meio"], 1),
         "trilha_alvo_lufs": round(trilha["alvo"], 1),
+        "trilha_limitada": trilha["alvo"] < trilha["meio"],
         "saida_integrado_lufs": round(saida_i, 1),
         "saida_pico_dbfs": round(saida_pico, 1) if saida_pico is not None else None,
     }

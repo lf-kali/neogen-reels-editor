@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 import re
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -24,8 +25,8 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import (__version__, area, auth, camada_html, camada_logo, camada_midia, camada_texto, camadas, cortes, grafico,
-               ferramentas_camadas, legenda, pastas, pipeline, textos)
+from . import (__version__, area, auth, camada_html, camada_logo, camada_midia, camada_texto, camadas, cortes,
+               ferramentas_camadas, grafico, legenda, pastas, pipeline, textos, trava)
 from .config import CLIMAS, Config, carregar
 from .fases import audio, efeitos
 from .trabalhos import Gerente
@@ -42,10 +43,11 @@ DESCRICAO_TRATAR_AUDIO = (
     + "Se a subpasta do clima não existir ou estiver vazia, segue só com a voz e avisa no resultado.\n"
     "volume_trilha_db é o volume da trilha (padrão -18 dB), só no modo_trilha abaixar.\n"
     "modo_trilha='constante' (padrão dos vídeos de motion): a trilha não abaixa na fala; a dinâmica\n"
-    "dela é achatada e ela fica no meio entre o pico e o mínimo do trecho usado, com a voz em\n"
-    "voz_lufs (padrão -15, cerca de 10 dB acima). Nesse modo volume_trilha_db é ignorado;\n"
-    "inicio_trilha (s) escolhe de onde a música começa. O resultado traz trilha_alvo_lufs,\n"
-    "saida_integrado_lufs e saida_pico_dbfs.\n"
+    "dela é achatada e ela fica no meio entre o pico e o mínimo do trecho usado, mas nunca a\n"
+    "menos de 10 dB abaixo da voz, que vai para voz_lufs (padrão -15). Nesse modo\n"
+    "volume_trilha_db é ignorado; inicio_trilha (s) escolhe de onde a música começa. O\n"
+    "resultado traz trilha_meio_lufs, trilha_alvo_lufs, trilha_limitada (true quando o meio\n"
+    "passava do limite), saida_integrado_lufs e saida_pico_dbfs.\n"
     "so_voz=True faz o exportar gravar também 01-so-voz.mp4, sem trilha. Sem prévia.\n"
     "Se a voz estiver abaixo de -70 LUFS (vídeo mudo ou quase), ela só passa pela limpeza e o\n"
     "volume não é nivelado, para não amplificar ruído; a trilha entra igual e o resultado vem\n"
@@ -282,6 +284,15 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
             raise ToolError(f"O Drive não respondeu em {prazo:.0f} s ao abrir a pasta. "
                             "Tente de novo em instantes.") from None
 
+    quem = cfg.url_publica or socket.gethostname()
+
+    def _no_trabalho(pasta: pastas.Pasta, tipo: str, funcao, prog):
+        """Roda na thread do trabalho: um cliente do Drive novo, criado nela (o do abrir nasceu no pool),
+        e a trava da pasta (outro editor, Cloud Run ou PC, recusa a pasta enquanto este trabalha)."""
+        propria = pasta.paralela() or pasta
+        with trava.segurar(propria, quem, tipo):
+            return funcao(propria, prog)
+
     async def aguardar(tid: str, segundos: float) -> dict | None:
         """Espera o trabalho terminar por até `segundos`, sem ocupar thread (o estado fica em memória)."""
         fim = time.monotonic() + segundos
@@ -300,7 +311,7 @@ def criar_app(cfg: Config | None = None, transcritor: Transcritor | None = None,
         limite = max(0.0, min(esperar, ESPERA_MAX))
         pasta = await abrir_sem_bloquear(tipo, pasta_id, max(limite, LIMITE_ABRIR))
         # iniciar só registra o trabalho (memória e um JSON pequeno no /tmp, que no Cloud Run é memória).
-        t = gerente.iniciar(tipo, pasta_id, lambda prog: funcao(pasta, prog))
+        t = gerente.iniciar(tipo, pasta_id, lambda prog: _no_trabalho(pasta, tipo, funcao, prog))
         return _resposta(await aguardar(t["id"], max(0.0, limite - (time.monotonic() - inicio))))
 
     @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": True})

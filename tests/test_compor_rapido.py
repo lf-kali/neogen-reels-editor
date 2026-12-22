@@ -82,7 +82,7 @@ class _ServicoFalso:
         self.gets += 1
         return self
 
-    def execute(self):
+    def execute(self, num_retries=0):
         return {"id": "p1", "mimeType": pastas.PASTA_MIME, "trashed": False}
 
 

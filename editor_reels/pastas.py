@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import shutil
+import ssl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -26,10 +28,20 @@ SUB_BRUTO = "bruto"
 SUB_EDITOR = "_editor"
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".mkv", ".webm")
 PASTA_MIME = "application/vnd.google-apps.folder"
+# Novas tentativas do próprio cliente da API (com espera crescente) em erro de conexão e 5xx.
+TENTATIVAS_DRIVE = 3
+# BrokenPipeError e ConnectionResetError são ConnectionError; TimeoutError cobre o socket.timeout.
+ERROS_CONEXAO = (ConnectionError, ssl.SSLError, TimeoutError)
+
+log = logging.getLogger("editor_reels.pastas")
 
 
 class ErroPasta(RuntimeError):
     pass
+
+
+class ErroConexaoDrive(ErroPasta):
+    """A conexão com o Drive caiu de novo mesmo com um cliente novo."""
 
 
 @dataclass(frozen=True)
@@ -145,7 +157,8 @@ class PastaDrive:
         if not checar:
             return
         try:
-            meta = self.svc.files().get(fileId=pasta_id, fields="id, mimeType, trashed", supportsAllDrives=True).execute()
+            meta = self._exec(lambda svc: svc.files().get(fileId=pasta_id, fields="id, mimeType, trashed",
+                                                          supportsAllDrives=True))
         except Exception as e:  # noqa: BLE001
             raise ErroPasta(f"Não consegui abrir a pasta {pasta_id} no Drive: {e}") from e
         if meta.get("mimeType") != PASTA_MIME or meta.get("trashed"):
@@ -156,6 +169,30 @@ class PastaDrive:
         if self._svc is None:  # o cliente da cópia paralela nasce na thread que vai usá-lo
             self._svc = self._fabrica()
         return self._svc
+
+    def _reconectando(self, fazer):
+        """Roda fazer(); se a conexão cair mesmo depois das novas tentativas do cliente (incidente de
+        21/12/2026: Broken pipe em toda chamada nova até reiniciar a instância), joga o cliente fora,
+        cria outro e tenta mais uma vez. Sem fábrica de clientes, o erro sobe como veio."""
+        try:
+            return fazer()
+        except ERROS_CONEXAO as e:
+            if self._fabrica is None:
+                raise
+            log.warning("Drive: a conexão caiu (%s: %s); recriando o cliente e tentando de novo",
+                        type(e).__name__, e)
+            self._svc = self._fabrica()
+            try:
+                return fazer()
+            except ERROS_CONEXAO as e2:
+                raise ErroConexaoDrive(
+                    f"A conexão com o Drive caiu duas vezes seguidas ({type(e).__name__}, depois "
+                    f"{type(e2).__name__}: {e2}), mesmo com um cliente novo. Tente de novo em instantes; "
+                    "o próximo trabalho começa com outro cliente.") from e2
+
+    def _exec(self, montar):
+        """Monta o pedido com o cliente atual (montar(svc)) e executa com as novas tentativas."""
+        return self._reconectando(lambda: montar(self.svc).execute(num_retries=TENTATIVAS_DRIVE))
 
     def paralela(self):
         """A mesma pasta com um cliente do Drive só dela, para usar noutra thread: o cliente da API
@@ -168,14 +205,14 @@ class PastaDrive:
         q = f"'{pai}' in parents and trashed = false" + (f" and {q_extra}" if q_extra else "")
         itens, token = [], None
         while True:
-            r = self.svc.files().list(
+            r = self._exec(lambda svc, token=token: svc.files().list(
                 q=q,
                 fields=f"nextPageToken, files({self.CAMPOS})",
                 pageSize=200,
                 pageToken=token,
                 supportsAllDrives=True,
                 includeItemsFromAllDrives=True,
-            ).execute()
+            ))
             itens += r.get("files", [])
             token = r.get("nextPageToken")
             if not token:
@@ -191,11 +228,11 @@ class PastaDrive:
         if achados:
             self._subs[sub] = achados[0]["id"]
         elif criar:
-            novo = self.svc.files().create(
+            novo = self._exec(lambda svc: svc.files().create(
                 body={"name": sub, "mimeType": PASTA_MIME, "parents": [self.pasta_id]},
                 fields="id",
                 supportsAllDrives=True,
-            ).execute()
+            ))
             self._subs[sub] = novo["id"]
         else:
             return None
@@ -227,12 +264,15 @@ class PastaDrive:
     def baixar(self, arquivo, destino):
         from googleapiclient.http import MediaIoBaseDownload
 
-        pedido = self.svc.files().get_media(fileId=arquivo.id, supportsAllDrives=True)
-        with open(destino, "wb") as fh:
-            baixador = MediaIoBaseDownload(fh, pedido, chunksize=16 * 1024 * 1024)
-            feito = False
-            while not feito:
-                _, feito = baixador.next_chunk()
+        def fazer():  # recomeça do zero se a conexão cair (o arquivo é reaberto e truncado)
+            pedido = self.svc.files().get_media(fileId=arquivo.id, supportsAllDrives=True)
+            with open(destino, "wb") as fh:
+                baixador = MediaIoBaseDownload(fh, pedido, chunksize=16 * 1024 * 1024)
+                feito = False
+                while not feito:
+                    _, feito = baixador.next_chunk(num_retries=TENTATIVAS_DRIVE)
+
+        self._reconectando(fazer)
 
     def baixar_nome(self, nome, destino, sub=None):
         f = self._achar(nome, sub)
@@ -244,27 +284,29 @@ class PastaDrive:
     def gravar(self, local, nome, mime, sub=None):
         from googleapiclient.http import MediaFileUpload
 
-        midia = MediaFileUpload(str(local), mimetype=mime, resumable=True, chunksize=16 * 1024 * 1024)
-        existente = self._achar(nome, sub)
-        if existente:
-            # Atualizar o conteúdo mantém o link e o dono do arquivo.
-            f = self.svc.files().update(
-                fileId=existente["id"], media_body=midia, fields=self.CAMPOS, supportsAllDrives=True
-            ).execute()
-        else:
-            f = self.svc.files().create(
-                body={"name": nome, "parents": [self._id_sub(sub, criar=True)]},
-                media_body=midia,
-                fields=self.CAMPOS,
-                supportsAllDrives=True,
-            ).execute()
-        return self._arquivo(f)
+        def fazer():
+            # Procura de novo a cada tentativa: se um create que caiu chegou ao Drive, a nova tentativa
+            # atualiza esse arquivo em vez de criar um segundo com o mesmo nome. A mídia também nasce
+            # a cada tentativa (um envio que caiu recomeça do zero).
+            existente = self._achar(nome, sub)
+            midia = MediaFileUpload(str(local), mimetype=mime, resumable=True, chunksize=16 * 1024 * 1024)
+            if existente:
+                # Atualizar o conteúdo mantém o link e o dono do arquivo.
+                pedido = self.svc.files().update(
+                    fileId=existente["id"], media_body=midia, fields=self.CAMPOS, supportsAllDrives=True)
+            else:
+                pedido = self.svc.files().create(
+                    body={"name": nome, "parents": [self._id_sub(sub, criar=True)]}, media_body=midia,
+                    fields=self.CAMPOS, supportsAllDrives=True)
+            return pedido.execute(num_retries=TENTATIVAS_DRIVE)
+
+        return self._arquivo(self._reconectando(fazer))
 
     def ler_json(self, nome, sub=SUB_EDITOR):
         f = self._achar(nome, sub)
         if f is None:
             return None
-        dados = self.svc.files().get_media(fileId=f["id"], supportsAllDrives=True).execute()
+        dados = self._exec(lambda svc: svc.files().get_media(fileId=f["id"], supportsAllDrives=True))
         return json.loads(dados.decode("utf-8"))
 
     def gravar_json(self, nome, dados, sub=SUB_EDITOR):
@@ -272,24 +314,24 @@ class PastaDrive:
         from googleapiclient.http import MediaIoBaseUpload
 
         corpo = json.dumps(dados, ensure_ascii=False, indent=1).encode("utf-8")
-        midia = MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=False)
-        existente = self._achar(nome, sub)
-        if existente:
-            self.svc.files().update(fileId=existente["id"], media_body=midia, supportsAllDrives=True).execute()
-        else:
-            self.svc.files().create(
-                body={"name": nome, "parents": [self._id_sub(sub, criar=True)]},
-                media_body=midia,
-                fields="id",
-                supportsAllDrives=True,
-            ).execute()
+        def fazer():  # procura de novo a cada tentativa, como no gravar (sem duplicar o arquivo)
+            existente = self._achar(nome, sub)
+            midia = MediaIoBaseUpload(io.BytesIO(corpo), mimetype="application/json", resumable=False)
+            if existente:
+                pedido = self.svc.files().update(fileId=existente["id"], media_body=midia, supportsAllDrives=True)
+            else:
+                pedido = self.svc.files().create(body={"name": nome, "parents": [self._id_sub(sub, criar=True)]},
+                                                 media_body=midia, fields="id", supportsAllDrives=True)
+            return pedido.execute(num_retries=TENTATIVAS_DRIVE)
+
+        self._reconectando(fazer)
 
     def apagar(self, nome, sub=None):
         f = self._achar(nome, sub)
         if f is None:
             return False
         # Vai para a lixeira (recuperável por 30 dias), não apaga de vez.
-        self.svc.files().update(fileId=f["id"], body={"trashed": True}, supportsAllDrives=True).execute()
+        self._exec(lambda svc: svc.files().update(fileId=f["id"], body={"trashed": True}, supportsAllDrives=True))
         return True
 
 

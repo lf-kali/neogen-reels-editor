@@ -30,9 +30,11 @@ def test_constante_nao_abaixa_na_fala_e_devolve_as_medidas(tmp_path):
     info = audio.tratar(origem, saida, tmp_path, musica=musica, volume_trilha_db=-30, modo="constante")
     assert info["modo_trilha"] == "constante" and info["volume_trilha_db"] is None
     assert info["volume_alvo_lufs"] == audio.VOZ_LUFS == -15.0
-    assert info["trilha_minimo_lufs"] < info["trilha_alvo_lufs"] < info["trilha_pico_lufs"]
-    assert info["trilha_alvo_lufs"] == pytest.approx((info["trilha_pico_lufs"] + info["trilha_minimo_lufs"]) / 2,
+    assert info["trilha_meio_lufs"] == pytest.approx((info["trilha_pico_lufs"] + info["trilha_minimo_lufs"]) / 2,
                                                      abs=0.1)
+    # O alvo é o meio, mas nunca a menos de 10 dB abaixo da voz (0.4.4).
+    assert info["trilha_alvo_lufs"] == pytest.approx(min(info["trilha_meio_lufs"], audio.VOZ_LUFS - 10), abs=0.1)
+    assert info["trilha_limitada"] == (info["trilha_meio_lufs"] > audio.VOZ_LUFS - 10)
     assert info["saida_pico_dbfs"] < -1.0  # limitador em 0,85 (-1,4 dBFS)
     # Sem ducking: a trilha tem o mesmo nível com e sem fala (o abaixar daria ~10 dB de diferença).
     # As duas janelas pegam a mesma fase da trilha (a parte baixa: 0,2–1,4 s e 3,2–4,4 s).
@@ -71,6 +73,19 @@ def test_referencia_do_mixar(tmp_path):
     assert info["saida_integrado_lufs"] == pytest.approx(-14.6, abs=0.3)
     assert info["saida_pico_dbfs"] <= -1.5
     assert (info["trilha_pico_lufs"], info["trilha_minimo_lufs"], info["trilha_alvo_lufs"]) == (-9.1, -41.0, -25.1)
+    assert info["trilha_limitada"] is False  # o meio da referência já fica 10 dB abaixo da voz
+
+
+def test_trilha_alta_fica_10_db_abaixo_da_voz(tmp_path):
+    """Achado de 21/12/2026: numa música alta do começo ao fim, o meio entre pico e mínimo caía em
+    -16,3 LUFS, quase na altura da voz (-15). Agora a trilha para em voz_lufs - 10."""
+    origem, musica = tmp_path / "origem.mp4", tmp_path / "alta.wav"
+    _video_com_fala(origem, fala=2.5, silencio=2.5, volume=0.1)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=1000:duration=6",
+                    "-af", "volume=0.9", "-ac", "2", str(musica)], check=True)
+    info = audio.tratar(origem, tmp_path / "audio.mp4", tmp_path, musica=musica, modo="constante", voz_lufs=-15)
+    assert info["trilha_meio_lufs"] > -25 and info["trilha_limitada"] is True
+    assert info["trilha_alvo_lufs"] == pytest.approx(-25.0, abs=0.1)
 
 
 def test_pipeline_grava_o_modo_e_valida_antes_de_baixar(ambiente):
