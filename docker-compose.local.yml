@@ -34,3 +34,10 @@ services:
       options:
         max-size: "20m"
         max-file: "3"
+
+# Rede com nome de interface fixo: a regra de firewall (scripts/rede/editor-isolado.nft) bloqueia
+# por ele o acesso do container ao PC e à rede local. Mudar o nome aqui exige mudar lá também.
+networks:
+  default:
+    driver_opts:
+      com.docker.network.bridge.name: br-editor
